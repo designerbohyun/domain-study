@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>5회차 · 실물을 찾아내기 · 네트워크 도메인 스터디</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="../assets/site.css">
+<script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-root="..">
+<header class="site"><nav class="container">
+  <ul><li><a class="brand" href="../">도메인 스터디</a></li></ul>
+  <ul><li><a href="../">GPU 스터디</a></li><li><a href="../network.html">네트워크 스터디</a></li><li><a href="../structure.html">구조도</a></li><li><a href="../glossary.html">용어 사전</a></li></ul>
+</nav></header>
+
+<div class="container doc">
+<aside class="toc"><details open><summary>이 회차 목차</summary><ol id="toc"></ol></details></aside>
+<main>
+<header class="doc-head">
+  <div class="crumb"><a href="../network.html">네트워크 스터디</a> / 장비를 알아보기 / 5회차</div>
+  <h1>5회차 · 실물을 찾아내기</h1>
+  <p>지난 4회차에서는 장비와 장비를 잇는 선을 봤습니다. 스위치의 MAC 주소 테이블과 LLDP로 어느 포트에 무엇이 꽂혀 있는지 알아냈습니다. 오늘은 그 선 너머에 있는 장비를 주소로 찾아내고, 찾은 장비가 누구인지 알아봅니다. IP와 MAC의 짝을 기억하는 ARP 테이블, 대역을 훑어 살아 있는 장비를 찾는 ICMP 스윕과 ARP 스윕, 열린 포트로 장비 종류를 짐작하는 포트 스캔, 그리고 같은 장비를 같은 장비로 알아보는 키인 시리얼, UUID, MAC 순서로 보겠습니다. MAC OUI는 끝에서 짧게 봅니다.</p>
+  <p>오늘의 핵심 질문은 <b>"같은 서버를 두 번 등록하지 않으려면 무엇을 키로 써야 하나?"</b>입니다.</p>
+  <div class="flow" aria-label="주제별 진행 순서">
+    <span><b>1</b>정의</span><span><b>2</b>등장 배경</span><span><b>3</b>구조</span><span><b>4</b>작동 방식</span><span><b>5</b>이점</span><span><b>6</b>부재 시 문제</span><span><b>7</b>단점</span><span><b>8</b>대안 기술</span><span><b>9</b>대안과의 비교</span><span><b>10</b>최신 트렌드</span>
+  </div>
+</header>
+
+<!-- ============ PART 1 : ARP 테이블 (ARP Table) ============ -->
+<div class="part" id="p1">
+  <div class="pk">PART 1</div>
+  <h2>ARP 테이블 (ARP Table)</h2>
+</div>
+
+<section class="ch" id="s1-1">
+  <div class="ch-head"><span class="ch-num">1.1</span><h2>정의</h2></div>
+  <p class="lead"><button class="t" data-t="arptable">ARP 테이블</button>은 같은 망 안에서 IP 주소와 MAC 주소의 짝을 기억해 두는 표입니다.</p>
+  <div class="prose"><ul><li>ARP, 즉 주소 결정 프로토콜은 "이 IP를 쓰는 장비의 MAC 주소가 무엇인가"를 묻고 답하는 규칙입니다.</li><li>서버, 스위치, 라우터가 저마다 자기 ARP 테이블을 들고 있습니다. 항목은 일정 시간이 지나면 지워집니다.</li><li>4회차의 MAC 주소 테이블과는 다릅니다. MAC 주소 테이블은 "이 MAC이 몇 번 포트 뒤에 있나"를 기억하고, ARP 테이블은 "이 IP가 어느 MAC인가"를 기억합니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s1-2">
+  <div class="ch-head"><span class="ch-num">1.2</span><h2>등장 배경</h2></div>
+  <div class="prose"><ul><li>이더넷에서 프레임은 MAC 주소로 배달됩니다. 그런데 프로그램은 IP 주소로 상대를 부릅니다.</li><li>두 주소의 짝을 사람이 표로 적어 장비마다 넣어 두면, 장비 하나가 바뀔 때마다 모든 표를 고쳐야 했습니다.</li></ul></div>
+  <div class="callout idea">
+    <span class="say">"그럼 필요할 때 망 전체에 물어보고, 대답을 잠깐 기억해 두자!"</span>
+    <p>그래서 등장한 것이 바로 <b><button class="t" data-t="arp">ARP</button>와 ARP 테이블</b>입니다.</p><ul><li>1982년 David Plummer가 쓴 RFC 826이 ARP를 정했습니다.</li><li>IPv6에서는 ARP 대신 NDP, 즉 이웃 탐색 프로토콜이 같은 일을 합니다. 지금 쓰는 표준은 2007년 RFC 4861입니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s1-3">
+  <div class="ch-head"><span class="ch-num">1.3</span><h2>구조</h2></div>
+  <h3>1. ARP 테이블 한 줄</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>구성</th><th>하는 일</th><th>예시</th></tr></thead>
+    <tbody>
+      <tr><td>IP 주소</td><td>상대 장비의 IP</td><td class="num">10.10.0.21</td></tr>
+      <tr><td><button class="t" data-t="macaddr">MAC 주소</button></td><td>그 IP를 쓰는 장비의 하드웨어 주소</td><td>3c:ec:ef:12:34:56</td></tr>
+      <tr><td>인터페이스</td><td>그 장비로 나가는 포트</td><td>eth0, Vlan100</td></tr>
+      <tr><td>상태</td><td>방금 확인한 항목인지, 오래된 항목인지</td><td>REACHABLE, STALE</td></tr>
+      <tr><td>종류</td><td>자동으로 배운 항목인지, 사람이 넣은 항목인지</td><td>동적, 정적</td></tr>
+    </tbody>
+  </table></div>
+  <div class="prose"><p>표의 값은 예시입니다.</p></div>
+  <h3>2. ARP 메시지</h3>
+  <div class="prose"><ul><li><b>요청:</b> 같은 망의 모두에게 보내는 방송입니다. "10.10.0.21을 쓰는 장비는 MAC을 알려 주세요"라고 묻습니다.</li><li><b>응답:</b> 그 IP를 쓰는 장비만 요청한 쪽에 직접 답합니다.</li><li><b>자기 알림 ARP:</b> 영어로 Gratuitous ARP입니다. 묻지 않았는데 "이 IP는 이제 내 MAC입니다"라고 알리는 메시지입니다. IP를 넘겨받거나 장비를 바꿨을 때 씁니다.</li></ul></div>
+  <h3>3. 누가 들고 있나</h3>
+  <div class="prose"><ul><li>서버의 ARP 테이블은 그 서버가 최근에 말을 건 상대만 압니다.</li><li>망의 게이트웨이, 즉 라우터나 L3 스위치의 ARP 테이블은 그 망에서 바깥과 통신한 장비를 거의 다 압니다. 장비를 찾을 때 가장 먼저 읽어 볼 곳입니다.</li><li>항목을 유지하는 시간은 장비마다 다릅니다. Cisco 장비의 기본값은 4시간이고, 리눅스는 수십 초 단위로 다시 확인합니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s1-4">
+  <div class="ch-head"><span class="ch-num">1.4</span><h2>작동 방식</h2></div>
+  <div class="prose"><p>관리 서버가 <button class="t" data-t="bmc">BMC</button> 10.10.0.21에 처음 말을 거는 과정입니다. 주소는 예시입니다.</p><ol><li><b>표 확인:</b> ARP 테이블에 10.10.0.21이 있는지 봅니다. 있으면 그 MAC으로 바로 보냅니다.</li><li><b>요청 방송:</b> 없으면 같은 망 전체에 ARP 요청을 보냅니다.</li><li><b>응답:</b> 그 IP를 쓰는 BMC만 자기 MAC으로 답합니다. 다른 장비는 무시합니다.</li><li><b>기록:</b> 답을 ARP 테이블에 적고, 실제 패킷을 그 MAC으로 보냅니다.</li><li><b>만료와 재확인:</b> 한동안 통신이 없으면 항목이 오래됨 상태가 됩니다. 다시 쓸 때 확인하거나, 시간이 더 지나면 지웁니다.</li></ol></div>
+  <details>
+    <summary>Q. 다른 망에 있는 장비의 MAC도 ARP 테이블에 보이나요?</summary>
+  <div class="prose"><p>보이지 않습니다. 다른 망으로 가는 패킷은 게이트웨이의 MAC으로 보냅니다. 그래서 서버의 ARP 테이블에는 다른 망 장비 대신 게이트웨이 한 줄만 남습니다. 다른 망 장비의 MAC을 알려면 그 망 게이트웨이의 ARP 테이블을 읽어야 합니다.</p></div>
+  </details>
+</section>
+
+<section class="ch" id="s1-5">
+  <div class="ch-head"><span class="ch-num">1.5</span><h2>이점</h2></div>
+  <div class="prose"><ul><li><b>설정 없이 동작합니다:</b> 장비를 꽂고 IP만 주면 이웃끼리 알아서 MAC을 찾습니다.</li><li><b>장비를 바꿔도 따라갑니다:</b> 같은 IP에 새 장비가 들어오면 다음 요청 때 새 MAC을 배웁니다.</li><li><b>장비 목록의 재료가 됩니다:</b> <button class="t" data-t="gateway">게이트웨이</button>의 ARP 테이블 한 장에 그 망에서 최근 통신한 장비의 IP와 MAC이 모여 있습니다. /24 망이라면 최대 254줄입니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s1-6">
+  <div class="ch-head"><span class="ch-num">1.6</span><h2>부재 시 문제</h2></div>
+  <div class="prose"><p>ARP가 없다고 가정해 보면 이런 일이 생깁니다.</p><ul><li>장비마다 이웃의 IP와 MAC 짝을 손으로 넣어야 합니다.</li><li><button class="t" data-t="nic">NIC</button> 하나만 바꿔도 같은 망의 모든 장비에서 표를 고쳐야 합니다.</li><li>어느 IP를 어느 장비가 쓰고 있는지 망에서 확인할 방법이 없습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s1-7">
+  <div class="ch-head"><span class="ch-num">1.7</span><h2>단점</h2></div>
+  <div class="prose"><ul><li><b>인증이 없습니다:</b> 누구나 "그 IP는 내 MAC입니다"라고 답할 수 있습니다. 이것을 <button class="t" data-t="arpspoof">ARP 스푸핑</button>이라고 하고, 중간에서 통신을 가로채는 데 쓰입니다.</li><li><b>오래된 항목이 남습니다:</b> 장비가 빠져도 만료 전까지 항목이 남습니다. ARP 테이블에 있다고 해서 지금 살아 있다는 뜻은 아닙니다.</li><li><b>같은 망 안만 봅니다:</b> 라우터를 넘으면 상대의 MAC을 알 수 없습니다.</li><li><b>방송이 늘어납니다:</b> 장비가 수천 대인 큰 망에서는 ARP 요청 방송이 망 전체에 부담이 됩니다.</li><li><b>IP가 겹치면 헷갈립니다:</b> 두 장비가 같은 IP를 쓰면 ARP 테이블은 마지막에 답한 쪽의 MAC을 적습니다. 학습 포인트 3번의 "같은 IP의 다른 장비"가 여기서 처음 보입니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s1-8">
+  <div class="ch-head"><span class="ch-num">1.8</span><h2>단점 극복을 위한 대안 기술</h2></div>
+  <h3>1. 동적 ARP 검사 (Dynamic ARP Inspection)</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 스위치가 <button class="t" data-t="dhcp">DHCP</button>로 나눠 준 기록과 맞지 않는 ARP 응답을 버리는 기능입니다.</li><li><b>해결하는 단점:</b> 인증이 없음.</li></ul></div>
+  <h3>2. 정적 ARP 항목</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 중요한 장비의 IP와 MAC 짝을 사람이 고정해 넣는 방식입니다.</li><li><b>해결하는 단점:</b> 인증이 없음, 오래된 항목. 대신 장비를 바꿀 때마다 손으로 고쳐야 합니다.</li></ul></div>
+  <h3>3. EVPN의 ARP 억제</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 큰 데이터센터 망에서 스위치들이 IP와 MAC 짝을 미리 나눠 갖고, ARP 요청이 오면 스위치가 대신 답하는 방식입니다.</li><li><b>해결하는 단점:</b> 방송이 늘어남.</li></ul></div>
+  <h3>4. IPv6의 NDP</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 방송 대신 멀티캐스트로 묻는 IPv6의 이웃 탐색입니다. 서명으로 응답을 확인하는 SEND라는 확장도 있지만 거의 쓰이지 않습니다.</li><li><b>해결하는 단점:</b> 방송이 늘어남.</li></ul></div>
+</section>
+
+<section class="ch" id="s1-9">
+  <div class="ch-head"><span class="ch-num">1.9</span><h2>대안과의 비교</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>ARP 그대로</th><th>정적 ARP</th><th>동적 ARP 검사</th><th><button class="t" data-t="evpn">EVPN</button> ARP 억제</th><th>IPv6 NDP</th></tr></thead>
+    <tbody>
+      <tr><td>설정 부담</td><td>없음</td><td>장비마다 손으로</td><td>DHCP 기록 필요</td><td>EVPN 망 구축</td><td>없음</td></tr>
+      <tr><td>스푸핑</td><td>약함</td><td>막음</td><td>막음</td><td>일부 줄임</td><td>약함 (SEND를 쓰면 막음)</td></tr>
+      <tr><td>방송</td><td>많음</td><td>없음</td><td>많음</td><td>적음</td><td>적음</td></tr>
+      <tr><td>장비 교체</td><td>자동</td><td>손으로 고침</td><td>자동</td><td>자동</td><td>자동</td></tr>
+      <tr><td>잘 맞는 곳</td><td>작은 망</td><td>핵심 장비 몇 대</td><td>사용자 접속 망</td><td>큰 데이터센터 망</td><td>IPv6 망</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s1-10">
+  <div class="ch-head"><span class="ch-num">1.10</span><h2>최신 트렌드</h2></div>
+  <h3>1. IPv6가 절반을 넘다 (2026년 3월)</h3>
+  <div class="prose"><ul><li>Google 통계에서 2026년 3월 28일, IPv6로 접속한 비율이 하루 50.1%로 처음 절반을 넘었습니다. 1년 전 같은 날은 46.33%였습니다.</li><li>IPv6에는 ARP가 없고 <button class="t" data-t="ndp">NDP</button>가 같은 일을 합니다. 다만 AstraBase의 스캔 대역은 지금 IPv4만 받습니다. PART 6에서 봅니다.</li></ul></div>
+  <h3>2. 바뀌는 MAC 주소가 망에 주는 영향 (2025년)</h3>
+  <div class="prose"><ul><li>IETF는 2025년 6월 RFC 9797에서, 기기가 MAC 주소를 무작위로 바꿀 때 망에 생기는 영향을 정리했습니다. MAC이 바뀌면 망 장비가 들고 있던 상태가 깨질 수 있다고 적었습니다.</li><li>ARP 테이블처럼 IP와 MAC 짝을 기억하는 표가 바로 그런 상태입니다.</li></ul></div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>ARP 테이블은 "이 IP를 지금 어느 MAC이 쓰나"를 기억하는 표입니다. 장비를 찾을 때 가장 빠른 재료이지만, 남아 있는 항목이 지금 살아 있다는 뜻은 아닙니다.</div>
+</section>
+
+<!-- ============ PART 2 : ICMP · ARP 스윕 (Ping Sweep · ARP Sweep) ============ -->
+<div class="part" id="p2">
+  <div class="pk">PART 2</div>
+  <h2>ICMP · ARP 스윕 (Ping Sweep · ARP Sweep)</h2>
+  <p>여기까지가 이웃의 주소를 기억하는 표였습니다. 이제 대역 전체에 직접 물어서 살아 있는 장비를 찾는 ICMP 스윕과 ARP 스윕으로 넘어가겠습니다.</p>
+</div>
+
+<section class="ch" id="s2-1">
+  <div class="ch-head"><span class="ch-num">2.1</span><h2>정의</h2></div>
+  <p class="lead"><button class="t" data-t="sweep">스윕</button>은 IP 대역의 주소마다 차례로 신호를 보내, 대답하는 주소, 즉 살아 있는 장비를 찾는 일입니다.</p>
+  <div class="prose"><ul><li>ICMP 스윕은 ping을 보냅니다. ICMP, 즉 인터넷 제어 메시지 프로토콜은 망의 상태와 오류를 알리는 규칙이고, ping은 그중 에코 요청과 에코 응답입니다.</li><li>ARP 스윕은 주소마다 ARP 요청을 보내고 응답을 기다립니다. 같은 망 안에서만 쓸 수 있습니다.</li><li>스윕은 "누가 있나"에만 답합니다. "무엇인가"는 PART 3의 포트 스캔이, "누구인가"는 PART 4의 식별자가 답합니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s2-2">
+  <div class="ch-head"><span class="ch-num">2.2</span><h2>등장 배경</h2></div>
+  <div class="prose"><ul><li>망이 커지면서 어느 주소를 실제로 쓰고 있는지 정확히 아는 사람이 없어졌습니다. 주소 관리표는 실제와 금방 어긋났습니다.</li><li>주소마다 손으로 ping을 치면 /24 대역 하나에도 254번을 쳐야 했습니다.</li></ul></div>
+  <div class="callout idea">
+    <span class="say">"그럼 대역 전체에 한꺼번에 물어보고, 대답한 주소만 모으자!"</span>
+    <p>그래서 등장한 것이 바로 <b>스윕</b>입니다.</p><ul><li>1981년 RFC 792가 <button class="t" data-t="icmp">ICMP</button>와 에코 요청을 정했고, 1983년 Mike Muuss가 ping 프로그램을 만들었습니다.</li><li>1997년 Gordon Lyon이 공개한 Nmap이 대역 훑기를 명령 한 줄로 만들었습니다. Nmap은 같은 망 안의 대상이면 ICMP 대신 ARP로 확인합니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s2-3">
+  <div class="ch-head"><span class="ch-num">2.3</span><h2>구조</h2></div>
+  <h3>1. 구성 요소</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>구성</th><th>하는 일</th><th>예시</th></tr></thead>
+    <tbody>
+      <tr><td>대상 대역</td><td>훑을 주소 범위</td><td>10.10.0.0/24</td></tr>
+      <tr><td><button class="t" data-t="probe">탐침</button></td><td>주소마다 보내는 신호</td><td>ICMP 에코 요청, ARP 요청</td></tr>
+      <tr><td>대기 시간</td><td>대답을 기다리는 시간</td><td>주소당 1초</td></tr>
+      <tr><td>동시 개수</td><td>한 번에 함께 물어볼 주소 수</td><td>256개</td></tr>
+      <tr><td>결과</td><td>대답한 주소와 대답 시간, ARP라면 MAC까지</td><td>10.10.0.21 살아 있음</td></tr>
+    </tbody>
+  </table></div>
+  <div class="prose"><p>표의 값은 예시입니다.</p></div>
+  <h3>2. ICMP 스윕과 ARP 스윕</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>ICMP 스윕</th><th>ARP 스윕</th></tr></thead>
+    <tbody>
+      <tr><td>닿는 범위</td><td>라우터 너머도 닿음</td><td>같은 망 안만</td></tr>
+      <tr><td>막히는 경우</td><td>방화벽이 ICMP를 막으면 대답 없음</td><td>거의 막히지 않음 (IP를 쓰려면 ARP에 답해야 함)</td></tr>
+      <tr><td>덤으로 얻는 것</td><td>왕복 시간</td><td>MAC 주소</td></tr>
+      <tr><td>훑는 쪽 위치</td><td>어디서든</td><td>대상 망에 붙어 있어야 함</td></tr>
+    </tbody>
+  </table></div>
+  <h3>3. 대역 크기</h3>
+  <div class="prose"><ul><li>/24 대역은 주소가 256개이고, 망 주소와 방송 주소 두 개를 빼면 장비에 줄 수 있는 주소는 254개입니다.</li><li>/22 대역은 4 곱하기 256, 즉 1,024개이고, 두 개를 빼면 1,022개입니다. 대역이 넓을수록 훑는 시간도 그만큼 늘어납니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s2-4">
+  <div class="ch-head"><span class="ch-num">2.4</span><h2>작동 방식</h2></div>
+  <div class="prose"><ol><li><b>대역 정하기:</b> 운영자가 훑을 대역을 정합니다.</li><li><b>방식 고르기:</b> 훑는 쪽과 대상이 같은 망이면 ARP로, 다른 망이면 ICMP로 묻습니다.</li><li><b>한꺼번에 보내기:</b> 정한 개수만큼 동시에 보내고, 대답이 오는 대로 받습니다.</li><li><b>다시 묻기:</b> 대기 시간 안에 대답이 없으면 한두 번 더 보냅니다. 패킷 하나가 사라졌을 수도 있기 때문입니다.</li><li><b>정리:</b> 대답한 주소는 살아 있음으로, 끝까지 대답이 없는 주소는 응답 없음으로 둡니다.</li></ol></div>
+  <details>
+    <summary>Q. 대답이 없으면 그 주소에 장비가 없는 건가요?</summary>
+  <div class="prose"><p>아닙니다. 응답 없음은 "대답을 듣지 못했다"는 뜻입니다. 서버 OS의 방화벽이 ICMP를 막는 경우가 흔하고, 꺼진 장비, 다른 <button class="t" data-t="vlan">VLAN</button>, 빠진 케이블도 모두 응답 없음으로 보입니다. 그래서 장비를 찾을 때는 스윕 결과에 PART 3의 포트 확인을 함께 씁니다.</p></div>
+  </details>
+</section>
+
+<section class="ch" id="s2-5">
+  <div class="ch-head"><span class="ch-num">2.5</span><h2>이점</h2></div>
+  <div class="prose"><ul><li><b>빠릅니다:</b> 주소를 동시에 물으니 /24 대역 254개 주소를 짧은 시간에 훑습니다.</li><li><b>계정이 필요 없습니다:</b> 로그인 없이 대답 여부만 봅니다.</li><li><b>장비에 부담이 적습니다:</b> 주소마다 패킷 몇 개라서, 장비가 하던 일에 거의 영향을 주지 않습니다.</li><li><b>ARP 스윕은 MAC까지 줍니다:</b> 살아 있는 주소마다 MAC이 함께 나옵니다. PART 4와 서브 키워드인 <button class="t" data-t="oui">OUI</button>로 이어집니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s2-6">
+  <div class="ch-head"><span class="ch-num">2.6</span><h2>부재 시 문제</h2></div>
+  <div class="prose"><p>스윕이 없다고 가정해 보면 이런 일이 생깁니다.</p><ul><li><button class="t" data-t="ipam">주소 관리표</button>만 믿어야 해서, 아무도 적지 않은 장비는 찾지 못합니다.</li><li>새 장비에 줄 IP를 정할 때 이미 쓰는 주소를 또 줘서 IP가 겹칩니다.</li><li>대역의 모든 주소에 로그인을 시도하는 무거운 방법으로만 장비를 찾게 됩니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s2-7">
+  <div class="ch-head"><span class="ch-num">2.7</span><h2>단점</h2></div>
+  <div class="prose"><ul><li><b>막히면 안 보입니다:</b> ICMP를 막은 장비는 살아 있어도 ICMP 스윕에 보이지 않습니다.</li><li><b>ARP 스윕은 같은 망에서만 됩니다:</b> 망이 여러 개면 훑는 쪽이 그 망마다 붙어 있어야 합니다.</li><li><b>보안 장비가 공격으로 오해합니다:</b> 대역을 차례로 훑는 동작은 <button class="t" data-t="ids">침입 탐지 장비</button>에 정찰 공격처럼 보입니다. 미리 알리거나 허용해 둬야 합니다.</li><li><b>한 순간의 사진입니다:</b> 훑은 그 순간에만 맞습니다. 그 뒤에 켜진 장비는 다음 스윕까지 모릅니다.</li><li><b>살아 있다는 것만 압니다:</b> 그 주소가 서버인지 BMC인지는 알려 주지 않습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s2-8">
+  <div class="ch-head"><span class="ch-num">2.8</span><h2>단점 극복을 위한 대안 기술</h2></div>
+  <h3>1. TCP 탐침</h3>
+  <div class="prose"><ul><li><b>뜻:</b> ping 대신 22번, 443번 같은 포트에 연결을 시도해 대답을 보는 방식입니다. <button class="t" data-t="nmap">Nmap</button>도 기본으로 ICMP와 함께 TCP 443번과 80번에 탐침을 보냅니다.</li><li><b>해결하는 단점:</b> 막히면 안 보임.</li></ul></div>
+  <h3>2. 게이트웨이의 ARP 테이블 읽기</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 직접 훑지 않고, 라우터나 L3 스위치의 ARP 테이블을 SNMP나 SSH로 읽어 오는 방식입니다. PART 1에서 본 표를 그대로 씁니다.</li><li><b>해결하는 단점:</b> 같은 망에서만 됨, 보안 장비의 오해. 다만 최근에 통신한 장비만 보입니다.</li></ul></div>
+  <h3>3. DHCP 기록</h3>
+  <div class="prose"><ul><li><b>뜻:</b> DHCP 서버가 주소를 나눠 준 기록을 보고 새 장비를 찾는 방식입니다. BMC는 처음 켜지면 주소를 달라고 요청합니다.</li><li><b>해결하는 단점:</b> 한 순간의 사진. 장비가 켜지는 순간 바로 압니다.</li></ul></div>
+  <h3>4. 듣기만 하는 관찰</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 아무것도 보내지 않고, 망에 흐르는 ARP와 패킷을 듣기만 해서 장비를 찾는 방식입니다. arpwatch 같은 도구가 이 방식입니다.</li><li><b>해결하는 단점:</b> 보안 장비의 오해, 장비 부담.</li></ul></div>
+</section>
+
+<section class="ch" id="s2-9">
+  <div class="ch-head"><span class="ch-num">2.9</span><h2>대안과의 비교</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>ICMP 스윕</th><th>ARP 스윕</th><th>TCP 탐침</th><th>게이트웨이 ARP 읽기</th><th>듣기만 하는 관찰</th></tr></thead>
+    <tbody>
+      <tr><td>닿는 범위</td><td>라우터 너머</td><td>같은 망</td><td>라우터 너머</td><td>게이트웨이가 아는 망</td><td>듣는 망</td></tr>
+      <tr><td><button class="t" data-t="firewall">방화벽</button> 영향</td><td>큼</td><td>거의 없음</td><td>연 포트만 보임</td><td>없음</td><td>없음</td></tr>
+      <tr><td>보내는 양</td><td>주소마다</td><td>주소마다</td><td>주소와 포트마다</td><td>장비 한 대</td><td>없음</td></tr>
+      <tr><td>놓치는 것</td><td>ICMP를 막은 장비</td><td>다른 망</td><td>포트를 닫은 장비</td><td>조용한 장비</td><td>조용한 장비</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s2-10">
+  <div class="ch-head"><span class="ch-num">2.10</span><h2>최신 트렌드</h2></div>
+  <h3>1. 훑기가 공격의 예고가 되다 (2025년 7월)</h3>
+  <div class="prose"><ul><li>보안 업체 GreyNoise는 2025년 7월 31일 보고서에서, 2024년 9월 이후 관찰한 공격 활동 급증 216건 중 80%가 6주 안에 새 CVE 공개로 이어졌다고 밝혔습니다. <button class="t" data-t="cve">CVE</button>는 공개된 취약점마다 붙는 번호입니다.</li><li>다만 표본은 8개 업체의 경계 장비에 한정됐고, 급증의 대부분은 단순 훑기가 아니라 이미 알려진 취약점을 노린 시도였습니다. 업체 자료라서 방향을 보여 주는 근거로 읽습니다.</li></ul></div>
+  <h3>2. 후속 연구 (2026년)</h3>
+  <div class="prose"><ul><li>GreyNoise는 2026년 후속 보고서에서 2025년 12월부터 2026년 3월까지 18개 업체 장비를 노린 1억 4,780만 건의 접속을 분석했습니다. 활동 급증의 절반 넘게 3주 안에 같은 업체의 CVE 공개로 이어졌고, 그 간격의 중앙값은 11일이었습니다.</li><li>보안 장비는 대역 훑기를 점점 더 중요한 경고 신호로 봅니다. 우리가 장비를 찾으려고 훑는 동작도 똑같이 보인다는 뜻입니다.</li></ul></div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>스윕은 "누가 대답하나"만 봅니다. 대답이 없다는 것은 장비가 없다는 뜻이 아니라, 대답을 듣지 못했다는 뜻입니다.</div>
+</section>
+
+<!-- ============ PART 3 : 포트 스캔 (Port Scan · 22, 443, 623) ============ -->
+<div class="part" id="p3">
+  <div class="pk">PART 3</div>
+  <h2>포트 스캔 (Port Scan · 22, 443, 623)</h2>
+  <p>여기까지가 살아 있는 주소를 찾는 방법이었습니다. 이제 그 주소가 어떤 장비인지 열린 포트로 짐작하는 포트 스캔으로 넘어가겠습니다.</p>
+</div>
+
+<section class="ch" id="s3-1">
+  <div class="ch-head"><span class="ch-num">3.1</span><h2>정의</h2></div>
+  <p class="lead"><button class="t" data-t="portscan">포트 스캔</button>은 장비의 정해진 포트에 접속을 시도해, 어느 포트가 열려 있는지로 그 장비가 무엇인지 짐작하는 일입니다.</p>
+  <div class="prose"><ul><li>포트는 한 장비 안에서 서비스를 나누는 번호입니다. 같은 IP라도 22번은 SSH로, 443번은 HTTPS로 갑니다.</li><li>결과는 보통 열림, 닫힘, 걸러짐 세 가지입니다. 걸러짐은 방화벽이 대답을 막아 알 수 없다는 뜻입니다.</li><li>오늘 보는 포트는 22번 SSH, 443번 HTTPS와 그 위의 Redfish, 623번 IPMI입니다. BMC와 IPMI, Redfish 자체는 6회차에서 봅니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s3-2">
+  <div class="ch-head"><span class="ch-num">3.2</span><h2>등장 배경</h2></div>
+  <div class="prose"><ul><li>스윕으로 살아 있는 주소를 찾아도, 그것이 서버인지 스위치인지 BMC인지는 알 수 없었습니다.</li><li>주소마다 로그인해 보려 해도 계정을 모르고, 시간도 오래 걸렸습니다.</li></ul></div>
+  <div class="callout idea">
+    <span class="say">"그럼 장비가 어떤 문을 열어 두었는지 보고, 무엇인지 짐작하자!"</span>
+    <p>그래서 등장한 것이 바로 <b>포트 스캔</b>입니다.</p><ul><li>1997년 Nmap이 여러 포트 스캔 방식을 한 도구로 모았습니다.</li><li>2013년 <button class="t" data-t="zmap">ZMap과 masscan</button>이 나오면서 인터넷의 모든 IPv4 주소를 한 시간 안에 훑을 수 있게 됐습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s3-3">
+  <div class="ch-head"><span class="ch-num">3.3</span><h2>구조</h2></div>
+  <h3>1. 오늘의 세 포트</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>포트</th><th>프로토콜</th><th>서비스</th><th>열려 있으면 짐작할 수 있는 것</th></tr></thead>
+    <tbody>
+      <tr><td class="num">22</td><td>TCP</td><td>SSH</td><td>리눅스 서버 OS, 스위치 관리, 일부 BMC의 명령줄</td></tr>
+      <tr><td class="num">443</td><td>TCP</td><td>HTTPS, <button class="t" data-t="redfish">Redfish</button></td><td>BMC 웹 화면과 Redfish, 스위치 웹 관리</td></tr>
+      <tr><td class="num">623</td><td>UDP</td><td>IPMI (RMCP+)</td><td>BMC. 서버 OS는 이 포트를 거의 쓰지 않음</td></tr>
+    </tbody>
+  </table></div>
+  <h3>2. 조합으로 짐작하기</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>22번</th><th>443번</th><th>623번</th><th>짐작</th></tr></thead>
+    <tbody>
+      <tr><td>열림</td><td>닫힘</td><td>닫힘</td><td>서버 OS, 또는 스위치</td></tr>
+      <tr><td>열림이나 닫힘</td><td>열림</td><td>열림</td><td>서버 BMC</td></tr>
+      <tr><td>열림</td><td>열림</td><td>닫힘</td><td>스위치 관리 포트, 또는 IPMI를 끈 BMC</td></tr>
+      <tr><td>걸러짐</td><td>걸러짐</td><td>걸러짐</td><td>방화벽 뒤, 또는 꺼진 장비</td></tr>
+    </tbody>
+  </table></div>
+  <div class="prose"><p>예시입니다. 실제 판정은 3.4처럼 응답 내용까지 보고 합니다.</p></div>
+  <h3>3. TCP와 UDP의 차이</h3>
+  <div class="prose"><ul><li><b>TCP:</b> 연결 시작 신호인 SYN을 보내면, 열린 포트는 SYN-ACK로, 닫힌 포트는 RST로 답합니다. 대답이 분명합니다.</li><li><b>UDP:</b> 열려 있어도 아무 말을 하지 않을 수 있습니다. 그래서 623번에는 IPMI가 알아듣는 질문을 보내야 대답을 받습니다. RMCP 존재 확인 메시지나 채널 인증 방식 조회가 그런 질문입니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s3-4">
+  <div class="ch-head"><span class="ch-num">3.4</span><h2>작동 방식</h2></div>
+  <div class="prose"><p>스윕에서 살아 있던 주소 하나가 BMC인지 확인하는 흐름입니다.</p><ol><li><b>포트 목록 정하기:</b> 22번, 443번, 623번을 확인하기로 합니다.</li><li><b>TCP 확인:</b> 22번과 443번에 연결 시작 신호를 보냅니다.</li><li><b>UDP 확인:</b> 623번에 <button class="t" data-t="ipmi">IPMI</button> 질문을 보냅니다.</li><li><b>응답 내용 읽기:</b> 22번은 접속하자마자 SSH 버전 문자열을 보냅니다. 443번은 TLS 인증서를 보고, Redfish 주소 <code>/redfish/v1</code>이 대답하는지 봅니다.</li><li><b>판정:</b> 응답을 묶어 "BMC, Redfish 지원" 같은 짐작을 냅니다. 확정은 PART 4처럼 로그인해서 식별자를 읽은 뒤에 합니다.</li></ol></div>
+  <details>
+    <summary>Q. <code>/redfish/v1</code>은 로그인 없이도 볼 수 있나요?</summary>
+  <div class="prose"><p>Redfish 규격은 이 시작 주소, 즉 서비스 루트를 인증 없이 열어 두도록 합니다. 그래서 계정이 없어도 Redfish를 쓰는 BMC인지 알 수 있습니다. 시리얼 같은 세부 정보는 로그인해야 읽을 수 있습니다.</p></div>
+  </details>
+</section>
+
+<section class="ch" id="s3-5">
+  <div class="ch-head"><span class="ch-num">3.5</span><h2>이점</h2></div>
+  <div class="prose"><ul><li><b>계정 없이 종류를 짐작합니다:</b> 로그인하기 전에 BMC 후보만 골라냅니다.</li><li><b>다음 단계를 고릅니다:</b> 623번만 열려 있으면 IPMI로, 443번에 Redfish가 있으면 Redfish로 접속합니다.</li><li><b>위험한 문을 찾습니다:</b> <button class="t" data-t="mgmtnet">관리망</button> 밖에서 열려 있으면 안 되는 포트를 찾아냅니다.</li><li><b>적게 묻습니다:</b> 주소 하나에 포트 3개만 봅니다. /24 대역이면 254 곱하기 3, 즉 762번만 물으면 됩니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s3-6">
+  <div class="ch-head"><span class="ch-num">3.6</span><h2>부재 시 문제</h2></div>
+  <div class="prose"><p>포트 스캔 없이 장비를 가린다고 가정해 보면 이런 일이 생깁니다.</p><ul><li>살아 있는 주소마다 가진 계정을 모두 넣어 로그인을 시도합니다. 틀린 계정이 여러 번 들어가 장비 계정이 잠기기도 합니다.</li><li><button class="t" data-t="bmc">BMC</button>가 아닌 주소에도 BMC 명령을 보내고, 실패 원인을 하나씩 확인해야 합니다.</li><li>열려 있으면 안 되는 623번이 어디에 열려 있는지 알 수 없습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s3-7">
+  <div class="ch-head"><span class="ch-num">3.7</span><h2>단점</h2></div>
+  <div class="prose"><ul><li><b>짐작일 뿐입니다:</b> 포트 번호는 바꿀 수 있고, 같은 포트를 다른 서비스가 쓰기도 합니다.</li><li><b>UDP는 애매합니다:</b> 대답 없는 UDP 포트가 열린 것인지 걸러진 것인지 구분하기 어렵고, 그만큼 오래 기다려야 합니다.</li><li><b>공격처럼 보입니다:</b> PART 2의 스윕과 같은 이유로 보안 장비가 경보를 냅니다.</li><li><b>공격자에게도 같은 문이 보입니다:</b> IPMI 2.0은 로그인 과정의 약점 때문에, 로그인 전에 비밀번호 <button class="t" data-t="hash">해시</button>를 받아 낼 수 있다는 점이 2013년 Dan Farmer의 연구로 알려졌습니다. 623번이 바깥에서 보이면 그 자체로 위험합니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s3-8">
+  <div class="ch-head"><span class="ch-num">3.8</span><h2>단점 극복을 위한 대안 기술</h2></div>
+  <h3>1. 서비스 식별</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 포트가 열렸는지만 보지 않고, 응답 내용을 읽어 어떤 서비스와 어느 버전인지 가리는 방식입니다. Nmap의 버전 탐지가 이것입니다.</li><li><b>해결하는 단점:</b> 짐작일 뿐.</li></ul></div>
+  <h3>2. SSDP 알림</h3>
+  <div class="prose"><ul><li><b>뜻:</b> Redfish 규격에 있는 선택 기능입니다. BMC가 스스로 "여기 Redfish 서비스가 있다"고 망에 알립니다. 선택 기능이라 모든 BMC가 지원하지는 않습니다.</li><li><b>해결하는 단점:</b> 공격처럼 보임. 훑지 않고 듣기만 하면 됩니다.</li></ul></div>
+  <h3>3. 인증된 확인</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 접속 정보로 로그인해서 장비가 무엇인지 직접 읽는 방식입니다. PART 4의 식별자 읽기가 이 단계입니다.</li><li><b>해결하는 단점:</b> 짐작일 뿐, UDP는 애매함.</li></ul></div>
+  <h3>4. 관리망 분리와 기본 거부</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 443번과 623번 같은 BMC 포트는 관리망 안에서만 닿게 하고, 나머지는 막는 방식입니다. 2회차에서 본 <button class="t" data-t="defaultdeny">기본 거부</button>입니다.</li><li><b>해결하는 단점:</b> 공격자에게도 같은 문이 보임.</li></ul></div>
+</section>
+
+<section class="ch" id="s3-9">
+  <div class="ch-head"><span class="ch-num">3.9</span><h2>대안과의 비교</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>포트 스캔</th><th>서비스 식별</th><th><button class="t" data-t="ssdp">SSDP</button> 알림</th><th>인증된 확인</th></tr></thead>
+    <tbody>
+      <tr><td>계정</td><td>필요 없음</td><td>필요 없음</td><td>필요 없음</td><td>필요</td></tr>
+      <tr><td>정확도</td><td>짐작</td><td>높음</td><td>높음 (지원하는 장비만)</td><td>확실</td></tr>
+      <tr><td>걸리는 시간</td><td>짧음</td><td>중간</td><td>알림을 기다림</td><td>김</td></tr>
+      <tr><td>보안 장비의 오해</td><td>큼</td><td>큼</td><td>없음</td><td>작음</td></tr>
+      <tr><td>얻는 것</td><td>열린 포트</td><td>서비스와 버전</td><td>Redfish 주소</td><td>시리얼 같은 세부 정보</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s3-10">
+  <div class="ch-head"><span class="ch-num">3.10</span><h2>최신 트렌드</h2></div>
+  <h3>1. BMC 취약점이 처음으로 실제 악용 목록에 (2025년 6월)</h3>
+  <div class="prose"><ul><li>AMI MegaRAC SPx 펌웨어의 Redfish 인증 우회 취약점 CVE-2024-54085는, 인증 없이 원격에서 서버를 장악할 수 있는 결함이었습니다. 2025년 3월 패치가 나왔고, 발견한 Eclypsium은 인터넷에 노출된 취약 가능 서버를 1,000대 넘게 찾았습니다.</li><li>미국 CISA는 2025년 6월 25일 이 취약점을 실제 악용 목록, 즉 <button class="t" data-t="kev">KEV</button>에 올렸습니다. BMC 취약점이 이 목록에 오른 첫 사례로 보도됐습니다.</li><li>443번의 Redfish가 바깥에서 보이면 그대로 공격 경로가 된다는 사례입니다.</li></ul></div>
+  <h3>2. 30년 된 도구가 여전히 기준 (2025년부터 2026년)</h3>
+  <div class="prose"><ul><li>Nmap은 2025년 8월 7.98, 2026년 3월 7.99를 냈습니다. 1997년에 나온 도구가 지금도 포트 스캔의 기준으로 쓰입니다.</li></ul></div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>포트 스캔은 장비가 무엇인지 짐작하는 단계입니다. 443번과 623번의 조합이 BMC를 가려내는 첫 단서이고, 확정은 응답 내용과 로그인으로 합니다.</div>
+</section>
+
+<!-- ============ PART 4 : 시리얼 · UUID · MAC (Serial Number · UUID · MAC Address) ============ -->
+<div class="part" id="p4">
+  <div class="pk">PART 4</div>
+  <h2>시리얼 · UUID · MAC (Serial Number · UUID · MAC Address)</h2>
+  <p>여기까지가 장비의 종류를 짐작하는 방법이었습니다. 이제 찾은 장비가 정확히 어느 장비인지, 다시 만났을 때 같은 장비로 알아보는 식별자로 넘어가겠습니다.</p>
+</div>
+
+<section class="ch" id="s4-1">
+  <div class="ch-head"><span class="ch-num">4.1</span><h2>정의</h2></div>
+  <p class="lead">시리얼, UUID, MAC은 장비 한 대를 다른 장비와 구분하는 <button class="t" data-t="hwid">하드웨어 식별자</button>입니다.</p>
+  <div class="prose"><ul><li>시리얼 번호는 제조사가 장비에 매긴 번호입니다. 서버 본체, 메인보드, 부품마다 따로 있습니다.</li><li>UUID, 즉 범용 고유 식별자는 128비트 값입니다. 서버에서는 펌웨어가 들고 있는 시스템 UUID를 말합니다.</li><li>MAC 주소는 네트워크 카드마다 붙은 48비트 주소입니다. 서버의 NIC와 BMC가 각자 MAC을 갖습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s4-2">
+  <div class="ch-head"><span class="ch-num">4.2</span><h2>등장 배경</h2></div>
+  <div class="prose"><ul><li>IP와 호스트 이름은 사람이 정하고 바꿉니다. 이것으로 장비를 구분하면 주소를 바꾼 같은 장비를 새 장비로 보고, 주소를 넘겨받은 다른 장비를 같은 장비로 봅니다.</li><li>그래서 사람이 바꾸지 않는 값이 필요했습니다.</li></ul></div>
+  <div class="callout idea">
+    <span class="say">"그럼 장비가 만들어질 때 받은, 바뀌지 않는 값으로 알아보자!"</span>
+    <p>그래서 등장한 것이 바로 <b>하드웨어 식별자</b>입니다.</p><ul><li>1980년 DEC, Intel, Xerox가 함께 낸 이더넷 규격이 48비트 MAC 주소를 정했습니다.</li><li>1990년대 중반 DMTF의 <button class="t" data-t="smbios">SMBIOS</button>가 서버 펌웨어 안에 제조사, 모델, 시리얼, UUID를 담는 표준 자리를 정했습니다.</li><li>2005년 RFC 4122가 UUID 형식을 표준으로 정했습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s4-3">
+  <div class="ch-head"><span class="ch-num">4.3</span><h2>구조</h2></div>
+  <h3>1. 세 식별자</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>시리얼</th><th>시스템 <button class="t" data-t="uuid">UUID</button></th><th>MAC</th></tr></thead>
+    <tbody>
+      <tr><td>누가 정하나</td><td>제조사</td><td>제조사 펌웨어</td><td>제조사 (OUI와 일련번호)</td></tr>
+      <tr><td>길이</td><td>제조사마다 다름</td><td>128비트</td><td>48비트</td></tr>
+      <tr><td>어디서 읽나</td><td>Redfish, SMBIOS, 장비 라벨</td><td>Redfish, SMBIOS</td><td>ARP, 스위치 MAC 주소 테이블, Redfish</td></tr>
+      <tr><td>한 서버에 몇 개</td><td>본체 1개, 부품마다 따로</td><td>1개</td><td>NIC 포트마다, BMC에 1개</td></tr>
+      <tr><td>바뀌는 때</td><td>거의 없음</td><td>메인보드 교체</td><td>NIC 교체, BMC 교체, 설정 변경</td></tr>
+    </tbody>
+  </table></div>
+  <h3>2. 무엇이 변하고 무엇이 안 변하나</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>일어난 일</th><th>IP</th><th>호스트 이름</th><th>MAC</th><th>시스템 UUID</th><th>시리얼</th></tr></thead>
+    <tbody>
+      <tr><td>IP 재설정</td><td>바뀜</td><td>그대로</td><td>그대로</td><td>그대로</td><td>그대로</td></tr>
+      <tr><td>OS 재설치</td><td>바뀔 수 있음</td><td>바뀔 수 있음</td><td>그대로</td><td>그대로</td><td>그대로</td></tr>
+      <tr><td>NIC 교체</td><td>그대로</td><td>그대로</td><td>그 NIC만 바뀜</td><td>그대로</td><td>그대로</td></tr>
+      <tr><td>메인보드 교체</td><td>그대로</td><td>그대로</td><td>온보드 NIC와 BMC가 바뀜</td><td>바뀔 수 있음</td><td>다시 써넣는 경우가 많음</td></tr>
+      <tr><td>서버 통째 교체</td><td>넘겨받으면 그대로</td><td>넘겨받으면 그대로</td><td>바뀜</td><td>바뀜</td><td>바뀜</td></tr>
+    </tbody>
+  </table></div>
+  <div class="prose"><p>표에서 보듯 시리얼이 가장 덜 변하고, IP가 가장 자주 변합니다.</p></div>
+  <h3>3. Redfish에서 읽는 자리</h3>
+  <div class="prose"><ul><li><code>/redfish/v1/Systems/{id}</code>의 <code>SerialNumber</code>와 <code>UUID</code>에서 서버의 시리얼과 UUID를 읽습니다.</li><li><code>/redfish/v1/Managers/{id}/EthernetInterfaces</code>에서 BMC 자신의 MAC을 읽습니다.</li><li><code>/redfish/v1/Systems/{id}/EthernetInterfaces</code>에서 서버 NIC의 MAC을 읽습니다.</li></ul><p>경로의 <code>{id}</code>는 장비마다 다릅니다. 예시입니다.</p></div>
+</section>
+
+<section class="ch" id="s4-4">
+  <div class="ch-head"><span class="ch-num">4.4</span><h2>작동 방식</h2></div>
+  <div class="prose"><p>스캔으로 찾은 BMC 하나를 대장과 맞추는 흐름입니다.</p><ol><li><b>로그인:</b> 접속 정보로 BMC에 로그인합니다.</li><li><b>식별자 읽기:</b> 시리얼, 시스템 UUID, BMC MAC, NIC MAC을 읽습니다.</li><li><b>시리얼로 찾기:</b> 대장에 같은 <button class="t" data-t="serial">시리얼</button>이 있는지 봅니다.</li><li><b>보조 키로 다시 확인:</b> 시리얼이 비어 있거나 여러 장비와 겹치면 UUID와 MAC으로 다시 봅니다.</li><li><b>판정:</b> 식별자가 모두 처음 보는 값이면 새 장비입니다. 식별자는 같고 IP만 다르면 IP가 바뀐 같은 장비입니다. IP는 같은데 식별자가 다르면 같은 IP를 쓰는 다른 장비, 즉 교체를 의심합니다.</li></ol></div>
+  <details>
+    <summary>Q. 같은 IP에서 시리얼이 바뀌어 보이면 대장을 덮어쓰면 되나요?</summary>
+  <div class="prose"><p>바로 덮어쓰면 안 됩니다. 서버를 다른 서버로 바꿔 끼웠을 수도 있고, 메인보드나 BMC만 교체했을 수도 있습니다. 앞의 경우에 덮어쓰면 이전 장비의 이력이 새 장비에 붙습니다. 그래서 사람이 확인하고 정리하게 합니다.</p></div>
+  </details>
+</section>
+
+<section class="ch" id="s4-5">
+  <div class="ch-head"><span class="ch-num">4.5</span><h2>이점</h2></div>
+  <div class="prose"><ul><li><b>IP가 바뀌어도 같은 장비로 이어집니다:</b> 주소를 바꿔도 이력과 배분이 끊기지 않습니다.</li><li><b>두 번 등록을 막습니다:</b> 시리얼을 키로 쓰면 다른 주소로 다시 찾아도 이미 있는 장비임을 압니다.</li><li><b>교체를 알아챕니다:</b> 같은 자리에서 식별자가 바뀌면 교체가 있었다는 신호입니다.</li><li><b>서로 다른 출처를 잇습니다:</b> 스위치에서 본 <button class="t" data-t="macaddr">MAC</button>과 BMC에서 읽은 MAC을 맞춰, 어느 포트에 어느 서버가 꽂혔는지 압니다. MAC은 48비트라서 2의 48제곱, 약 281조 개의 값을 만들 수 있습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s4-6">
+  <div class="ch-head"><span class="ch-num">4.6</span><h2>부재 시 문제</h2></div>
+  <div class="prose"><p>IP를 장비의 키로 쓴다고 가정해 보면 이런 일이 생깁니다.</p><ul><li><button class="t" data-t="bmc">BMC</button> IP를 바꾼 서버를 스캔에서 다시 찾으면 새 서버로 한 번 더 등록합니다. 이력이 둘로 갈립니다.</li><li>폐기한 서버의 IP를 넘겨받은 새 서버가 옛 서버의 이력과 배분을 물려받습니다.</li><li>주소가 겹쳐도 되는 다른 망의 서버 두 대를 한 서버로 합쳐 버립니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s4-7">
+  <div class="ch-head"><span class="ch-num">4.7</span><h2>단점</h2></div>
+  <div class="prose"><ul><li><b>비어 있거나 가짜인 값:</b> 일부 서버는 시리얼 자리에 "To Be Filled By O.E.M." 같은 기본 문자열이나 빈 값이 들어 있습니다. UUID가 모두 0이거나, 같은 펌웨어를 받은 장비끼리 겹치는 경우도 있습니다.</li><li><b>부품 교체로 바뀝니다:</b> 메인보드를 바꾸면 UUID와 BMC MAC이 함께 바뀔 수 있습니다.</li><li><b>MAC은 바꿀 수 있습니다:</b> 소프트웨어로 덮어쓸 수 있고, 가상 장비는 MAC을 마음대로 정합니다.</li><li><b>읽으려면 로그인해야 합니다:</b> 시리얼과 UUID는 BMC에 로그인해야 읽습니다. 계정 없이 얻을 수 있는 것은 <button class="t" data-t="arp">ARP</button>로 보이는 MAC뿐입니다.</li><li><b>한 장비에 MAC이 여러 개입니다:</b> 어느 MAC을 대표로 삼을지 정해야 합니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s4-8">
+  <div class="ch-head"><span class="ch-num">4.8</span><h2>단점 극복을 위한 대안 기술</h2></div>
+  <h3>1. 여러 식별자를 함께 비교</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 시리얼을 먼저 보고, UUID와 MAC을 보조로 봅니다. 일부만 맞으면 자동으로 합치지 않고 사람에게 넘깁니다.</li><li><b>해결하는 단점:</b> 비어 있거나 가짜인 값, 부품 교체로 바뀜.</li></ul></div>
+  <h3>2. 자산 태그</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 조직이 장비에 붙이는 관리 번호입니다. Redfish에도 <code>AssetTag</code>라는 자리가 있어 BMC에 써 둘 수 있습니다.</li><li><b>해결하는 단점:</b> 비어 있거나 가짜인 값. 제조사 값이 믿을 수 없을 때 조직이 정한 값으로 구분합니다.</li></ul></div>
+  <h3>3. 하드웨어 신원 증명</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 부품 안에 넣어 둔 인증서와 개인키로 "진짜 그 부품"임을 서명으로 증명하는 방식입니다. DMTF의 <button class="t" data-t="spdm">SPDM</button>과 TPM이 이쪽입니다.</li><li><b>해결하는 단점:</b> MAC은 바꿀 수 있음, 가짜인 값.</li></ul></div>
+  <h3>4. 부품 단위 시리얼 기억</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 본체 시리얼뿐 아니라 메인보드, GPU, 디스크의 시리얼까지 함께 기억하는 방식입니다. 본체 값이 흔들려도 나머지로 같은 장비임을 확인합니다.</li><li><b>해결하는 단점:</b> 부품 교체로 바뀜. 부품 변화를 잡아내는 변경 감지는 뒤 회차에서 다룹니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s4-9">
+  <div class="ch-head"><span class="ch-num">4.9</span><h2>대안과의 비교</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>IP</th><th>MAC</th><th>시스템 UUID</th><th>시리얼</th><th><button class="t" data-t="assettag">자산 태그</button></th></tr></thead>
+    <tbody>
+      <tr><td>정하는 주체</td><td>사람</td><td>제조사</td><td>제조사 펌웨어</td><td>제조사</td><td>조직</td></tr>
+      <tr><td>계정 없이 읽기</td><td>가능</td><td>같은 망이면 가능</td><td>불가</td><td>불가</td><td>라벨은 가능</td></tr>
+      <tr><td>바뀌는 일</td><td>잦음</td><td>NIC 교체</td><td>메인보드 교체</td><td>드묾</td><td>조직이 바꿀 때</td></tr>
+      <tr><td>비어 있을 위험</td><td>없음</td><td>없음</td><td>있음</td><td>있음</td><td>붙이지 않으면 있음</td></tr>
+      <tr><td>키로 쓰면</td><td>부적합</td><td>보조</td><td>보조</td><td>주 키</td><td>보조</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s4-10">
+  <div class="ch-head"><span class="ch-num">4.10</span><h2>최신 트렌드</h2></div>
+  <h3>1. UUID 표준이 19년 만에 바뀌다 (2024년 5월)</h3>
+  <div class="prose"><ul><li>IETF는 2024년 5월 RFC 9562로 RFC 4122를 대체했습니다. 시간 순서로 정렬되는 <button class="t" data-t="uuidv7">UUIDv7</button> 같은 새 버전이 들어갔습니다.</li><li>새 버전은 주로 소프트웨어가 새로 만드는 ID에 쓰입니다. 장비 식별에 쓰는 시스템 UUID는 펌웨어에 이미 들어 있는 값을 읽는 것이라 쓰는 방식이 그대로입니다.</li></ul></div>
+  <h3>2. MAC은 더 이상 기기의 고정 주소가 아니다 (2025년)</h3>
+  <div class="prose"><ul><li>IETF는 2025년 3월 RFC 9724에서, 무작위로 바뀌는 MAC 주소의 현황을 정리했습니다. 기기 추적을 막으려고 MAC과 기기를 떼어 놓는 흐름입니다.</li><li>주로 휴대폰과 노트북 같은 사용자 기기 이야기입니다. 그래도 MAC 하나만으로 장비를 확정하지 말아야 할 이유가 하나 더 늘었습니다.</li></ul></div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>같은 서버를 두 번 등록하지 않으려면, 사람이 바꾸는 IP가 아니라 제조사가 정한 시리얼을 주 키로 씁니다. UUID와 MAC은 시리얼이 비었거나 겹칠 때 확인하는 보조 키입니다.</div>
+</section>
+
+<!-- ============ PART 5 : 서브: MAC OUI (Organizationally Unique Identifier) ============ -->
+<div class="part" id="p5">
+  <div class="pk">PART 5</div>
+  <h2>서브: MAC OUI (Organizationally Unique Identifier)</h2>
+  <p>여기까지가 필수 키워드였습니다. 서브 키워드인 MAC OUI는 한 줄로 짚고 넘어가겠습니다.</p>
+</div>
+
+<section class="ch" id="s5-1">
+  <div class="ch-head"><span class="ch-num">5.1</span><h2>한 줄 정리</h2></div>
+  <p class="lead">MAC <button class="t" data-t="oui">OUI</button>는 MAC 주소의 앞 24비트로, IEEE가 제조사에 나눠 준 번호입니다.</p>
+  <div class="prose"><ul><li>MAC 주소의 앞 세 바이트를 IEEE 공개 목록에서 찾으면 어느 회사가 만든 NIC인지 알 수 있습니다. 나머지 24비트는 제조사가 매기는 일련번호입니다.</li><li>PART 4의 MAC이 "어느 장비인가"를 가린다면, OUI는 "어느 제조사인가"만 알려 줍니다. ARP 스윕만으로 계정 없이 제조사를 짐작할 수 있습니다.</li><li>다만 NIC 제조사와 서버 제조사가 다를 수 있습니다. 첫 바이트의 로컬 주소 비트가 켜진 MAC이나 무작위 MAC에는 OUI의 뜻이 없습니다.</li></ul></div>
+</section>
+
+<!-- ============ PART 6 : AstraBase에서는 ============ -->
+<div class="part" id="p6">
+  <div class="pk">PART 6</div>
+  <h2>AstraBase에서는</h2>
+</div>
+
+<section class="ch" id="s6-1">
+  <div class="ch-head"><span class="ch-num">6.1</span><h2>학습 포인트별 연결</h2></div>
+  <p class="lead">이 스터디의 관리 존은 정책 문서에서 관리 영역이라고 부르고, 관리 존 스캔에서 훑는 주소 범위는 <button class="t" data-t="scanrange">스캔 대역</button>이라고 부릅니다. 아래 내용은 ASB-POL-0001 역할·권한 정책, ASB-POL-0003 용어 정책, ASB-POL-0004 관리 영역 정책, ASB-POL-0008 결선 정책을 기준으로 정리했습니다.</p>
+  <div class="prose"><ol><li><b>대역을 훑어 살아 있는 장비 찾기, 열린 포트로 종류 짐작하기:</b> 스캔 대역에는 서버 BMC 주소가 있는 범위만 넣습니다. 스캔 대역을 저장하기 전 연결 테스트는 Redfish의 TCP 443번이나 IPMI의 UDP 623번에 응답하는 주소가 하나라도 있으면 통과이고, ping으로는 판정하지 않습니다. PART 2.7에서 본 "ICMP는 막힐 수 있다"와 PART 3의 "443번과 623번으로 BMC를 가린다"가 그대로 들어 있습니다.</li><li><b>무엇이 변하고 무엇이 안 변하나:</b> PART 4.3의 표입니다. AstraBase는 IP가 아니라 하드웨어 식별자로 같은 서버인지 봅니다. 정책은 어느 식별자를 쓰는지까지는 적지 않고 "하드웨어 식별자"라고만 씁니다.</li><li><b>IP가 바뀐 같은 장비와, 같은 IP의 다른 장비:</b> 주소는 같은 관리 영역 안에서만 겹치지 않으면 됩니다. 관리 영역이 다르면 BMC 주소가 같아도 정상입니다. 그래서 IP는 장비의 키가 될 수 없습니다. 같은 IP에서 식별자가 바뀐 경우는 정책에서 "교체가 의심되는 BMC"로 부르고, 사람이 정리하고 다시 인증합니다.</li></ol><p>핵심 질문인 "같은 서버를 두 번 등록하지 않으려면 무엇을 키로 써야 하나"의 답은 시리얼 같은 하드웨어 식별자입니다. IP는 관리 영역마다 겹칠 수 있고 사람이 바꾸기 때문입니다.</p></div>
+</section>
+
+<section class="ch" id="s6-2">
+  <div class="ch-head"><span class="ch-num">6.2</span><h2>정책에 나타난 개념</h2></div>
+  <div class="prose"><ul><li><b>스캔 대역 규칙 (ASB-POL-0004 SEC-004):</b> 서버 BMC 주소 범위만 넣고, 서버 OS와 업무망 주소 범위는 넣지 않습니다. IPv4 CIDR만 받습니다. 10.10.0.5/24처럼 호스트 비트가 섞이면 10.10.0.0/24로 바꿔 저장합니다. /22보다 넓은 대역은 받지 않습니다. PART 2.3에서 계산한 대로 /22는 1,022개 주소입니다. 같은 관리 영역 안의 대역끼리는 겹칠 수 없습니다.</li><li><b>연결 테스트 (ASB-POL-0004 SEC-005):</b> 결과는 통과, 응답 없음, 다시 테스트 필요 세 가지입니다. 정해진 시간 안에 대역의 모든 주소를 확인하지 못했으면 응답 없음으로 판정하지 않고 다시 테스트하라고 알립니다. PART 2.4에서 본 "응답 없음은 없다는 뜻이 아니다"와 같은 생각입니다. 한 주소만 응답해도 통과라서, 대역의 일부에만 닿는 잘못된 설정은 걸러지지 않는다는 한계도 정책에 적혀 있습니다.</li><li><b>중복 의심 (ASB-POL-0004 SEC-003):</b> 스캔으로 찾은 서버는 그 스캔 대역의 관리 영역에 속합니다. 다른 관리 영역에 하드웨어 식별자가 같은 서버가 있으면 서버를 합치지 않고 중복 의심으로 알립니다. PART 4.8의 "일부만 맞으면 자동으로 합치지 않고 사람에게 넘긴다"입니다.</li><li><b>누가 하나 (ASB-POL-0001 SEC-005):</b> 서버 스캔과 발견된 서버 등록, 스캔 대역 관리와 연결 테스트는 Admin과 Super Admin이 합니다. 하드웨어 식별자가 같은 서버 중 하나를 고르는 일과 교체가 의심되는 BMC를 정리하고 다시 인증하는 일은 서버 등록·수정 권한으로 합니다. 연결 테스트는 AstraBase가 대역 안 주소에 접속을 시도하게 하므로, 대상을 저장할 수 있는 역할과 같게 둡니다.</li><li><b>MAC으로 서버 잇기 (ASB-POL-0008 SEC-004):</b> 스위치가 포트에서 본 MAC이 서버 NIC나 BMC의 MAC과 맞으면 그 결선을 그 서버에 연결합니다. MAC이 정확히 한 서버와 맞고, <button class="t" data-t="uplink">업링크</button> 포트가 아니고, 포트에 MAC이 하나만 보일 때만 사람 확인 없이 자동으로 연결합니다. PART 4.5의 "서로 다른 출처를 잇는다"입니다.</li><li><b>용어 (ASB-POL-0003 SEC-002):</b> 서버 BMC를 찾을 주소 범위는 스캔 대역이라고 쓰고, 탐색 대역이나 관리망 대역으로 쓰지 않습니다. 관리망 서브넷과 스캔 대역은 다른 것입니다.</li><li><b>정책에 없는 것:</b> 22번 포트 확인, ARP 스윕, ARP 테이블 읽기, OUI로 제조사 짐작하기는 지금 정책에 규칙이 없습니다.</li></ul></div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>AstraBase는 대역을 ping이 아니라 BMC 포트로 확인하고, 서버는 IP가 아니라 하드웨어 식별자로 알아봅니다. 식별자가 겹치면 합치지 않고 사람에게 맡깁니다.</div>
+</section>
+
+<section class="ch" id="refs">
+  <div class="ch-head"><span class="ch-num">+</span><h2>참고</h2></div>
+  <div class="prose"><ul>
+    <li>4회차 · 물리 인프라 — 장비와 자산 대장 (개인 정리본)</li>
+    <li>6회차 · 원격 관리 — 장비 탐지와 변경 감지 (개인 정리본)</li>
+    <li><a href="https://www.rfc-editor.org/rfc/rfc826" target="_blank" rel="noopener">RFC 826 · An Ethernet Address Resolution Protocol (1982)</a></li>
+    <li><a href="https://www.rfc-editor.org/rfc/rfc4861" target="_blank" rel="noopener">RFC 4861 · Neighbor Discovery for IP version 6</a></li>
+    <li><a href="https://www.rfc-editor.org/rfc/rfc792" target="_blank" rel="noopener">RFC 792 · Internet Control Message Protocol (1981)</a></li>
+    <li><a href="https://nmap.org/book/man-host-discovery.html" target="_blank" rel="noopener">Nmap · Host Discovery</a></li>
+    <li><a href="https://nmap.org/changelog" target="_blank" rel="noopener">Nmap Changelog</a></li>
+    <li><a href="https://www.rfc-editor.org/rfc/rfc4122" target="_blank" rel="noopener">RFC 4122 · UUID (2005)</a></li>
+    <li><a href="https://www.rfc-editor.org/rfc/rfc9562.html" target="_blank" rel="noopener">RFC 9562 · Universally Unique IDentifiers (2024-05)</a></li>
+    <li><a href="https://www.rfc-editor.org/rfc/rfc9724" target="_blank" rel="noopener">RFC 9724 · State of Affairs for Randomized and Changing MAC Addresses (2025-03)</a></li>
+    <li><a href="https://www.rfc-editor.org/rfc/rfc9797" target="_blank" rel="noopener">RFC 9797 · Randomized and Changing MAC Addresses: Context, Network Impacts, and Use Cases (2025-06)</a></li>
+    <li><a href="https://standards-oui.ieee.org/" target="_blank" rel="noopener">IEEE · OUI 공개 목록</a></li>
+    <li><a href="https://www.dmtf.org/standards/smbios" target="_blank" rel="noopener">DMTF · SMBIOS</a></li>
+    <li><a href="https://www.dmtf.org/standards/redfish" target="_blank" rel="noopener">DMTF · Redfish</a></li>
+    <li><a href="https://www.google.com/ipv6/statistics.html" target="_blank" rel="noopener">Google · IPv6 통계</a></li>
+    <li><a href="https://www.theregister.com/2026/04/17/ipv6_50_percent_google/" target="_blank" rel="noopener">The Register · Google IPv6 50% (2026-04)</a></li>
+    <li><a href="https://www.greynoise.io/resources/early-warning-signals-attacker-behavior-precedes-new-vulnerabilities" target="_blank" rel="noopener">GreyNoise · Early Warning Signals (2025-07)</a></li>
+    <li><a href="https://nvd.nist.gov/vuln/detail/CVE-2024-54085" target="_blank" rel="noopener">NVD · CVE-2024-54085</a></li>
+    <li><a href="https://www.networkworld.com/article/4013368/ami-megarac-authentication-bypass-flaw-is-being-exploitated-cisa-warns.html" target="_blank" rel="noopener">Network World · AMI MegaRAC 인증 우회 실제 악용, CISA 경고 (2025-06)</a></li>
+    <li>ASB-POL-0001 역할·권한 정책, ASB-POL-0003 용어 정책, ASB-POL-0004 관리 영역 정책, ASB-POL-0008 결선 정책 (astrago-wiki)</li>
+  </ul></div>
+</section>
+
+<nav class="pager" id="pager" data-no="N5" aria-label="회차 이동"></nav>
+</main>
+</div>
+
+<footer class="site"><div class="container">자료의 오류나 보충할 내용은 <a href="https://github.com/designerbohyun/domain-study/issues">GitHub 이슈</a>로 알려 주세요.</div></footer>
+<script src="../assets/terms.js"></script>
+<script src="../assets/sessions.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

@@ -28,10 +28,10 @@ window.SESSIONS = [
   { study: "net", no: 2,  track: "논리적 경계",     topics: "경계를 넘는 길 — 점프 서버, SSH 공개키, 기본 거부, 폐쇄망, 단일 장애점", page: "sessions/n02.html" },
   { study: "net", no: 3,  track: "물리적 실체",     topics: "자리 — 랙과 전기" },
   { study: "net", no: 4,  track: "물리적 실체",     topics: "선 — 포트와 스위치" },
-  { study: "net", no: 5,  track: "장비를 알아보기", topics: "실물을 찾아내기" },
-  { study: "net", no: 6,  track: "장비를 알아보기", topics: "장비에 닿는 길 — BMC" },
-  { study: "net", no: 7,  track: "장비를 다루기",   topics: "전원과 화면" },
-  { study: "net", no: 8,  track: "장비를 다루기",   topics: "설정을 바꾸는 일" },
-  { study: "net", no: 9,  track: "상태를 알기",     topics: "장비는 무엇을 알려 주는가" },
-  { study: "net", no: 10, track: "상태를 알기",     topics: "부품은 어떻게 죽는가" }
+  { study: "net", no: 5,  track: "장비를 알아보기", topics: "실물을 찾아내기", page: "sessions/n05.html" },
+  { study: "net", no: 6,  track: "장비를 알아보기", topics: "장비에 닿는 길 — BMC", page: "sessions/n06.html" },
+  { study: "net", no: 7,  track: "장비를 다루기",   topics: "전원과 화면", page: "sessions/n07.html" },
+  { study: "net", no: 8,  track: "장비를 다루기",   topics: "설정을 바꾸는 일", page: "sessions/n08.html" },
+  { study: "net", no: 9,  track: "상태를 알기",     topics: "장비는 무엇을 알려 주는가", page: "sessions/n09.html" },
+  { study: "net", no: 10, track: "상태를 알기",     topics: "부품은 어떻게 죽는가", page: "sessions/n10.html" }
 ];

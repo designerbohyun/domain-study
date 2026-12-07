@@ -1,0 +1,611 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>6회차 · 장비에 닿는 길 — BMC · 네트워크 도메인 스터디</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="../assets/site.css">
+<script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-root="..">
+<header class="site"><nav class="container">
+  <ul><li><a class="brand" href="../">도메인 스터디</a></li></ul>
+  <ul><li><a href="../">GPU 스터디</a></li><li><a href="../network.html">네트워크 스터디</a></li><li><a href="../structure.html">구조도</a></li><li><a href="../glossary.html">용어 사전</a></li></ul>
+</nav></header>
+
+<div class="container doc">
+<aside class="toc"><details open><summary>이 회차 목차</summary><ol id="toc"></ol></details></aside>
+<main>
+<header class="doc-head">
+  <div class="crumb"><a href="../network.html">네트워크 스터디</a> / 장비를 알아보기 / 6회차</div>
+  <h1>6회차 · 장비에 닿는 길 — BMC</h1>
+  <p>지난 5회차에서는 관리망 대역을 훑어 살아 있는 장비를 찾고, 시리얼과 UUID, MAC으로 같은 장비를 알아보는 방법을 봤습니다. 오늘은 그렇게 찾은 장비에 실제로 닿는 길을 봅니다. 서버 전원이 꺼져 있어도 명령을 받는 작은 컴퓨터인 BMC, 그 BMC로 가는 길인 아웃오브밴드와 인밴드, BMC와 대화하는 오래된 표준 IPMI 2.0과 새 표준 Redfish, 그리고 상대가 그 장비가 맞는지 믿게 해 주는 인증서, 특히 자체 서명 인증서 순서로 보겠습니다. BMC 전용 NIC와 공유 NIC는 끝에서 짧게 봅니다.</p>
+  <p>오늘의 핵심 질문은 <b>"서버 전원이 꺼져 있는데 어떻게 명령을 받나?"</b>입니다.</p>
+  <div class="flow" aria-label="주제별 진행 순서">
+    <span><b>1</b>정의</span><span><b>2</b>등장 배경</span><span><b>3</b>구조</span><span><b>4</b>작동 방식</span><span><b>5</b>이점</span><span><b>6</b>부재 시 문제</span><span><b>7</b>단점</span><span><b>8</b>대안 기술</span><span><b>9</b>대안과의 비교</span><span><b>10</b>최신 트렌드</span>
+  </div>
+</header>
+
+<!-- ============ PART 1 : BMC (Baseboard Management Controller) ============ -->
+<div class="part" id="p1">
+  <div class="pk">PART 1</div>
+  <h2>BMC (Baseboard Management Controller)</h2>
+</div>
+
+<section class="ch" id="s1-1">
+  <div class="ch-head"><span class="ch-num">1.1</span><h2>정의</h2></div>
+  <p class="lead"><button class="t" data-t="bmc">BMC</button>, 즉 베이스보드 관리 컨트롤러는 서버 메인보드에 붙어 있는 관리 전용의 작은 컴퓨터입니다.</p>
+  <div class="prose"><ul><li>서버의 CPU, 운영체제와 따로 움직입니다. 전원선만 꽂혀 있으면 서버가 꺼져 있어도 대기 전원으로 켜져 있습니다.</li><li>온도, 팬, 전압 같은 센서를 읽고, 서버 전원을 켜고 끄고, 화면과 키보드를 원격으로 넘겨줍니다.</li><li>제조사마다 이름이 다릅니다. Dell은 iDRAC, HPE는 iLO, Lenovo는 XCC, 즉 XClarity Controller라고 부릅니다. 이름은 달라도 모두 BMC입니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s1-2">
+  <div class="ch-head"><span class="ch-num">1.2</span><h2>등장 배경</h2></div>
+  <div class="prose"><ul><li>서버가 멈추면 운영자는 전산실로 가서 모니터와 키보드를 꽂고 화면을 보거나, 전원 버튼을 길게 눌러야 했습니다.</li><li>전산실이 멀거나 새벽이면 그만큼 복구가 늦어졌습니다.</li><li>운영체제가 멈추면 그 위에서 도는 원격 접속 프로그램도 함께 멈춰서 소용이 없었습니다.</li></ul></div>
+  <div class="callout idea">
+    <span class="say">"그럼 서버 안에 꺼지지 않는 작은 관리자를 하나 더 넣어 두자!"</span>
+    <p>그래서 등장한 것이 바로 <b>BMC</b>입니다.</p><ul><li>1998년 Intel, Dell, HP, NEC가 BMC와 대화하는 표준인 <button class="t" data-t="ipmi">IPMI</button>를 발표하면서 BMC가 서버의 기본 부품이 됐습니다. IPMI는 PART 3에서 봅니다.</li><li>이후 제조사마다 웹 화면과 원격 콘솔을 붙여 iDRAC, iLO, XCC 같은 제품 이름으로 키워 왔습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s1-3">
+  <div class="ch-head"><span class="ch-num">1.3</span><h2>구조</h2></div>
+  <h3>1. 구성 요소</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>구성</th><th>하는 일</th><th>예시</th></tr></thead>
+    <tbody>
+      <tr><td>BMC 칩</td><td>작은 CPU와 메모리. 관리 펌웨어가 돌아갑니다</td><td>ASPEED AST2600</td></tr>
+      <tr><td>관리 포트</td><td>BMC가 쓰는 네트워크 포트</td><td>1GbE 전용 관리 포트</td></tr>
+      <tr><td>센서 연결</td><td>메인보드의 온도, 팬, 전압, 전원 공급 장치를 읽습니다</td><td>보드 안 관리 버스</td></tr>
+      <tr><td>전원 제어 회로</td><td>서버의 전원 버튼과 리셋 버튼을 대신 누릅니다</td><td>켜기, 끄기, 재시작</td></tr>
+      <tr><td>원격 콘솔</td><td>서버 화면과 키보드를 네트워크로 넘깁니다</td><td>웹 브라우저의 원격 화면</td></tr>
+      <tr><td><button class="t" data-t="virtualmedia">가상 미디어</button></td><td>운영자 PC의 ISO 파일을 서버에 USB처럼 꽂습니다</td><td>OS 설치 이미지</td></tr>
+      <tr><td>이벤트 로그</td><td>고장과 경고를 시간순으로 남깁니다</td><td>팬 고장, 메모리 오류</td></tr>
+      <tr><td>인증서와 계정</td><td>접속하는 사람을 확인하고, BMC 자신을 증명합니다</td><td>BMC 계정, HTTPS 인증서</td></tr>
+    </tbody>
+  </table></div>
+  <div class="prose"><p>표의 값은 예시입니다.</p></div>
+  <h3>2. 대기 전원</h3>
+  <div class="prose"><ul><li>서버 전원이 꺼졌다는 말은 보통 본체 전원이 꺼졌다는 뜻입니다. 전원 공급 장치는 전원선이 꽂혀 있는 한 작은 대기 전원을 계속 내보냅니다.</li><li>BMC는 이 대기 전원으로 돌아갑니다. 그래서 본체가 꺼져 있어도 관리 포트로 명령을 받습니다.</li><li>전원선을 아예 뽑으면 BMC도 꺼집니다.</li></ul></div>
+  <h3>3. 제조사별 이름</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>제조사</th><th>이름</th><th>풀이</th></tr></thead>
+    <tbody>
+      <tr><td>Dell</td><td>iDRAC</td><td>Integrated Dell Remote Access Controller</td></tr>
+      <tr><td>HPE</td><td>iLO</td><td>Integrated Lights-Out</td></tr>
+      <tr><td>Lenovo</td><td>XCC</td><td>XClarity Controller</td></tr>
+      <tr><td>Supermicro, NVIDIA DGX 등</td><td>BMC</td><td>제품 이름 없이 BMC로 부릅니다</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s1-4">
+  <div class="ch-head"><span class="ch-num">1.4</span><h2>작동 방식</h2></div>
+  <div class="prose"><p>꺼져 있는 서버가 원격 명령을 받는 과정입니다.</p><ol><li><b><button class="t" data-t="standbypower">대기 전원</button>으로 켜짐:</b> 전원선이 꽂히는 순간 BMC가 먼저 부팅합니다. 서버 본체는 아직 꺼져 있습니다.</li><li><b>관리 포트 대기:</b> BMC가 관리 포트에 주소를 받아 접속을 기다립니다.</li><li><b>센서 감시:</b> 주기적으로 온도, 팬, 전압을 읽고, 정해진 값을 넘으면 이벤트 로그에 남깁니다.</li><li><b>원격 요청 받기:</b> 운영자나 관리 프로그램이 관리 포트로 접속해 로그인하고 명령을 보냅니다.</li><li><b>본체 제어:</b> BMC가 전원 회로를 움직여 본체를 켜거나, 부팅 순서를 바꾸거나, 화면을 넘겨줍니다. 운영체제가 없어도 됩니다.</li></ol></div>
+  <details>
+    <summary>Q. 전원선까지 빠진 서버는 어떻게 하나요?</summary>
+  <div class="prose"><p>BMC도 함께 꺼지므로 BMC로는 아무것도 할 수 없습니다. 이때는 콘센트 단위로 전원을 다루는 원격 제어 PDU나 현장 작업이 필요합니다. 전원 동작 하나하나의 차이는 7회차에서 봅니다.</p></div>
+  </details>
+</section>
+
+<section class="ch" id="s1-5">
+  <div class="ch-head"><span class="ch-num">1.5</span><h2>이점</h2></div>
+  <div class="prose"><ul><li><b>현장 출동이 줄어듭니다:</b> 전원 재시작, 화면 확인, OS 재설치까지 자리에서 합니다. 전산실이 차로 1시간 거리라면 재시작 한 번에 왕복 2시간이 들지만, <button class="t" data-t="bmc">BMC</button>로는 몇 분이면 끝납니다. 예시입니다.</li><li><b>OS가 죽어도 닿습니다:</b> BMC는 운영체제와 따로 움직여서, 커널이 멈춘 서버의 마지막 화면도 볼 수 있습니다.</li><li><b>하드웨어 상태를 직접 압니다:</b> 운영체제가 알려 주지 않는 팬 고장, 전원 공급 장치 고장을 BMC가 먼저 압니다.</li><li><b>꺼진 서버도 다룹니다:</b> 쓰지 않는 서버를 꺼 두었다가 필요할 때 원격으로 켤 수 있습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s1-6">
+  <div class="ch-head"><span class="ch-num">1.6</span><h2>부재 시 문제</h2></div>
+  <div class="prose"><p><button class="t" data-t="bmc">BMC</button>가 없다고 가정해 보면 이런 일이 생깁니다.</p><ul><li>서버 한 대가 멈출 때마다 누군가 전산실에 가야 합니다. 새벽 장애는 아침까지 기다립니다.</li><li>운영체제가 왜 멈췄는지 알 수 없습니다. 마지막 화면이나 하드웨어 오류 기록이 없기 때문입니다.</li><li>서버 수백 대에 OS를 새로 올리려면 사람이 한 대씩 USB를 꽂고 다녀야 합니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s1-7">
+  <div class="ch-head"><span class="ch-num">1.7</span><h2>단점</h2></div>
+  <div class="prose"><ul><li><b>강한 권한이 한곳에 모입니다:</b> BMC는 전원을 끄고 화면을 넘겨받을 수 있습니다. BMC가 뚫리면 서버 전체가 넘어갑니다.</li><li><b>제조사마다 다릅니다:</b> 웹 화면, 메뉴, 지원 기능이 iDRAC, iLO, XCC마다 다릅니다. 섞인 전산실에서는 화면을 여러 개 익혀야 합니다.</li><li><b>펌웨어도 관리해야 합니다:</b> BMC도 소프트웨어라서 취약점이 나오면 <button class="t" data-t="firmware">펌웨어</button>를 올려야 합니다. 서버 수만큼 해야 합니다.</li><li><b>기본 계정이 남습니다:</b> 출고 때의 계정과 비밀번호를 바꾸지 않고 쓰는 경우가 많습니다.</li></ul><p>보안 위험을 줄이는 길은 PART 2에서, 제조사 차이를 줄이는 표준은 PART 3과 PART 4에서 봅니다.</p></div>
+</section>
+
+<section class="ch" id="s1-8">
+  <div class="ch-head"><span class="ch-num">1.8</span><h2>단점 극복을 위한 대안 기술</h2></div>
+  <h3>1. OpenBMC</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 제조사 전용 펌웨어 대신 쓰는 오픈소스 BMC 펌웨어입니다. 2018년 Linux Foundation 프로젝트가 됐습니다.</li><li><b>해결하는 단점:</b> 제조사마다 다름, 펌웨어 관리. 여러 제조사 서버에 같은 BMC 소프트웨어를 올리고, 취약점을 직접 고칠 수 있습니다.</li></ul></div>
+  <h3>2. DC-SCM 관리 모듈</h3>
+  <div class="prose"><ul><li><b>뜻:</b> <button class="t" data-t="ocp">OCP</button>가 정한 규격으로, BMC와 보안 칩을 메인보드에서 떼어 작은 카드 하나에 모은 것입니다. 영어로 Datacenter-ready Secure Control Module입니다.</li><li><b>해결하는 단점:</b> 제조사마다 다름. 메인보드가 바뀌어도 같은 관리 모듈을 써서 관리 방식이 유지됩니다.</li></ul></div>
+  <h3>3. 인밴드 에이전트</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 서버 운영체제 안에 관리 프로그램을 깔아 하드웨어 정보를 읽는 방식입니다.</li><li><b>해결하는 단점:</b> 강한 권한이 한곳에 모임. BMC 계정 없이 정보를 얻습니다. 다만 운영체제가 멈추면 함께 멈춥니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s1-9">
+  <div class="ch-head"><span class="ch-num">1.9</span><h2>대안과의 비교</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>제조사 BMC</th><th><button class="t" data-t="openbmc">OpenBMC</button></th><th>DC-SCM 모듈</th><th>인밴드 에이전트</th></tr></thead>
+    <tbody>
+      <tr><td>예</td><td>iDRAC, iLO, XCC</td><td>오픈소스 펌웨어</td><td>BMC와 보안 칩을 담은 카드</td><td>OS 안 관리 프로그램</td></tr>
+      <tr><td>OS가 멈추면</td><td>동작</td><td>동작</td><td>동작</td><td>멈춤</td></tr>
+      <tr><td>본체 전원이 꺼지면</td><td>동작</td><td>동작</td><td>동작</td><td>멈춤</td></tr>
+      <tr><td>제조사 차이</td><td>큼</td><td>작음</td><td>작음</td><td>중간</td></tr>
+      <tr><td>쓰는 곳</td><td>대부분의 기업 서버</td><td>하이퍼스케일러, 일부 제조사</td><td>새 세대 서버</td><td>클라우드, 가상 머신</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s1-10">
+  <div class="ch-head"><span class="ch-num">1.10</span><h2>최신 트렌드</h2></div>
+  <h3>1. BMC 펌웨어 검증을 뚫는 취약점 (2025년 9월)</h3>
+  <div class="prose"><ul><li>보안 회사 Binarly는 2025년 9월 Supermicro BMC의 펌웨어 업데이트 검증을 우회하는 취약점 CVE-2025-7937을 공개했습니다. 앞서 고친 CVE-2024-10237의 수정을 다시 우회한 것입니다.</li><li>높은 권한을 가진 공격자가 조작한 펌웨어 이미지를 올려 시스템 펌웨어를 바꿀 수 있습니다. 같은 시기 CVE-2025-6198도 함께 공개됐습니다.</li><li>BMC 펌웨어 업데이트가 운영 일의 일부라는 점을 다시 보여 줬습니다.</li></ul></div>
+  <h3>2. 관리 모듈을 카드로 떼어 내다 (2025년)</h3>
+  <div class="prose"><ul><li>OCP <button class="t" data-t="dcscm">DC-SCM</button> 2.x 규격의 관리 모듈 제품이 2025년에 나오고 있습니다. Flex의 DC-SCM 2.1 모듈은 ASPEED AST2600 BMC와 TPM 보안 칩을 담고 OpenBMC를 돌립니다.</li><li>Antmicro는 2025년 10월 OCP Global Summit에서 DC-SCM 2.1 오픈소스 참조 설계를 공개했습니다.</li></ul></div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>BMC는 대기 전원으로 돌아가는 서버 안의 별도 컴퓨터입니다. 그래서 서버 전원이 꺼져 있어도 명령을 받습니다. 핵심 질문의 답이 바로 이것입니다.</div>
+</section>
+
+<!-- ============ PART 2 : 아웃오브밴드 vs 인밴드 (Out-of-Band vs In-Band) ============ -->
+<div class="part" id="p2">
+  <div class="pk">PART 2</div>
+  <h2>아웃오브밴드 vs 인밴드 (Out-of-Band vs In-Band)</h2>
+  <p>여기까지가 BMC였습니다. 이제 그 BMC에 닿는 길, 아웃오브밴드와 인밴드로 넘어가겠습니다.</p>
+</div>
+
+<section class="ch" id="s2-1">
+  <div class="ch-head"><span class="ch-num">2.1</span><h2>정의</h2></div>
+  <p class="lead">아웃오브밴드, 즉 <button class="t" data-t="oob">대역 외 관리</button>는 업무 데이터가 다니는 길과 따로 깐 관리 전용 길로 장비를 다루는 방식입니다. 인밴드, 즉 대역 내 관리는 서버 운영체제와 업무망을 거쳐 장비를 다루는 방식입니다.</p>
+  <div class="prose"><ul><li>줄여서 OOB라고 부릅니다. 인밴드의 대표는 업무망으로 들어가는 SSH 접속입니다.</li><li>아웃오브밴드는 BMC 관리 포트와 관리망을 거칩니다. 운영체제와 업무망이 멈춰도 길이 살아 있습니다.</li><li>1회차에서 본 OOB 관리망이 바로 이 길입니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s2-2">
+  <div class="ch-head"><span class="ch-num">2.2</span><h2>등장 배경</h2></div>
+  <div class="prose"><ul><li>SSH로만 서버에 들어가던 시절에는 업무망 스위치가 멈추거나 서버 네트워크 설정을 잘못 바꾸면 그 서버로 다시 들어갈 길이 사라졌습니다.</li><li>장애를 고치려고 쓰는 길이 장애 때문에 함께 끊긴 것입니다.</li></ul></div>
+  <div class="callout idea">
+    <span class="say">"그럼 고치러 들어가는 길을 업무망과 아예 따로 깔아 두자!"</span>
+    <p>그래서 등장한 것이 바로 <b>아웃오브밴드 관리</b>입니다.</p><ul><li>처음에는 장비의 시리얼 포트를 한곳에 모아 주는 <button class="t" data-t="consoleserver">콘솔 서버</button>로 시작했습니다.</li><li>2001년 IPMI 1.5가 네트워크로 BMC에 접속하는 방법을 표준에 넣으면서, BMC 관리 포트만 모은 관리망이 데이터센터의 기본 구성이 됐습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s2-3">
+  <div class="ch-head"><span class="ch-num">2.3</span><h2>구조</h2></div>
+  <h3>1. 두 길의 차이</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th><button class="t" data-t="inband">인밴드</button></th><th>아웃오브밴드</th></tr></thead>
+    <tbody>
+      <tr><td>거치는 것</td><td>서버 운영체제, 업무망</td><td>BMC, 관리망</td></tr>
+      <tr><td>접속 예</td><td>SSH, 운영체제 안 에이전트</td><td>BMC 웹, Redfish, IPMI</td></tr>
+      <tr><td>OS가 멈추면</td><td>끊김</td><td>살아 있음</td></tr>
+      <tr><td>본체 전원이 꺼지면</td><td>끊김</td><td>살아 있음</td></tr>
+      <tr><td>볼 수 있는 것</td><td>프로세스, 디스크 사용량, 로그</td><td>전원, 센서, 하드웨어 이벤트, 콘솔 화면</td></tr>
+      <tr><td>속도</td><td>업무망 속도</td><td>보통 1GbE</td></tr>
+    </tbody>
+  </table></div>
+  <h3>2. 관리망의 구성</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>구성</th><th>하는 일</th><th>예시</th></tr></thead>
+    <tbody>
+      <tr><td>관리망 스위치</td><td>서버 BMC, 스위치 관리 포트, PDU 관리 포트를 묶습니다</td><td>1GbE 스위치</td></tr>
+      <tr><td>관리망 주소 대역</td><td>업무망과 다른 주소 대역을 씁니다</td><td>10.10.0.0/22</td></tr>
+      <tr><td>들어오는 통로</td><td>운영자는 정해진 통로로만 관리망에 들어옵니다</td><td>점프 서버, VPN</td></tr>
+      <tr><td>접근 규칙</td><td>관리망에 닿을 수 있는 출발지를 좁힙니다</td><td>기본 거부 ACL</td></tr>
+    </tbody>
+  </table></div>
+  <div class="prose"><p>표의 값은 예시입니다. 점프 서버와 기본 거부는 2회차에서 봤습니다.</p></div>
+</section>
+
+<section class="ch" id="s2-4">
+  <div class="ch-head"><span class="ch-num">2.4</span><h2>작동 방식</h2></div>
+  <div class="prose"><p>새벽에 GPU 서버 한 대가 응답하지 않는 경우를 예로 들어 보겠습니다.</p><ol><li><b>인밴드로 먼저 시도:</b> 운영자가 업무망으로 SSH 접속을 시도합니다. 응답이 없습니다.</li><li><b>관리망으로 전환:</b> 정해진 통로로 관리망에 들어가 그 서버의 BMC에 접속합니다.</li><li><b>상태 확인:</b> BMC에서 전원 상태, 센서, 이벤트 로그를 봅니다. 전원은 켜져 있고 메모리 오류 기록이 있습니다.</li><li><b>화면 확인:</b> <button class="t" data-t="remoteconsole">원격 콘솔</button>로 운영체제의 마지막 메시지를 봅니다. 커널이 멈춰 있습니다.</li><li><b>조치:</b> 그 서버에 돌던 작업을 확인한 뒤 재시작합니다. 전원 동작과 콘솔은 7회차에서 자세히 봅니다.</li><li><b>인밴드로 복귀:</b> 부팅이 끝나면 다시 SSH로 들어가 서비스를 확인합니다.</li></ol></div>
+</section>
+
+<section class="ch" id="s2-5">
+  <div class="ch-head"><span class="ch-num">2.5</span><h2>이점</h2></div>
+  <div class="prose"><ul><li><b>장애 중에도 길이 있습니다:</b> 업무망이 멈춰도 관리망으로 장비에 닿습니다.</li><li><b>강한 권한을 떼어 둡니다:</b> <button class="t" data-t="bmc">BMC</button>를 업무망에서 떼어 두면, 업무망이 뚫려도 BMC까지는 닿지 못합니다.</li><li><b>서로 방해하지 않습니다:</b> 학습 트래픽이 몰려도 관리 접속은 따로 흐릅니다.</li><li><b>운영체제 밖을 봅니다:</b> 인밴드로는 못 보는 전원, 팬, 전원 공급 장치 상태를 봅니다. 반대로 프로세스와 디스크 사용량은 인밴드가 더 잘 봅니다. 그래서 둘을 함께 씁니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s2-6">
+  <div class="ch-head"><span class="ch-num">2.6</span><h2>부재 시 문제</h2></div>
+  <div class="prose"><p><button class="t" data-t="mgmtnet">관리망</button> 없이 업무망 하나로만 운영한다고 가정해 보면 이런 일이 생깁니다.</p><ul><li>스위치 장애 하나에 서버도, 서버를 고칠 길도 함께 끊깁니다.</li><li>BMC가 업무망에 그대로 노출되어, 업무망 사용자 누구나 BMC 로그인 화면에 닿습니다.</li><li>대규모 학습이 도는 망에 관리 트래픽이 섞입니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s2-7">
+  <div class="ch-head"><span class="ch-num">2.7</span><h2>단점</h2></div>
+  <div class="prose"><ul><li><b>구축 비용이 듭니다:</b> <button class="t" data-t="mgmtnet">관리망</button> 스위치, 케이블, 주소 대역을 따로 준비해야 합니다. 서버 160대면 관리 케이블도 160개가 더 필요합니다. 예시입니다.</li><li><b>관리망 자체가 표적이 됩니다:</b> 관리망 안에서는 BMC의 강한 권한에 바로 닿습니다.</li><li><b>관리망도 끊길 수 있습니다:</b> 관리망 스위치가 하나뿐이면 그 스위치 장애에 원격 관리가 모두 멈춥니다.</li><li><b>포트를 나눠 쓰면 분리가 약해집니다:</b> BMC가 업무용 포트를 함께 쓰면 두 길이 한 선을 탑니다. PART 6에서 봅니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s2-8">
+  <div class="ch-head"><span class="ch-num">2.8</span><h2>단점 극복을 위한 대안 기술</h2></div>
+  <h3>1. 콘솔 서버</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 스위치와 서버의 시리얼 포트를 한곳에 모아 원격으로 접속하게 하는 장비입니다.</li><li><b>해결하는 단점:</b> 관리망도 끊길 수 있음. 관리망 스위치가 멈췄을 때 그 스위치의 콘솔로 들어가는 마지막 길이 됩니다.</li></ul></div>
+  <h3>2. 원격 제어 PDU</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 콘센트 단위로 전원을 켜고 끌 수 있는 <button class="t" data-t="pdu">PDU</button>입니다.</li><li><b>해결하는 단점:</b> BMC까지 멈춘 장비를 전원선을 뺐다 꽂은 효과로 되살립니다.</li></ul></div>
+  <h3>3. 셀룰러 백업 회선</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 관리망에 LTE 같은 이동통신 회선을 하나 더 붙여, 바깥 회선이 끊겨도 관리망에 닿게 하는 방식입니다.</li><li><b>해결하는 단점:</b> 관리망도 끊길 수 있음.</li></ul></div>
+  <h3>4. 관리망 격리와 기본 거부</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 관리망을 업무망과 인터넷에서 떼고, 정해진 통로에서 오는 접속만 허용하는 방식입니다.</li><li><b>해결하는 단점:</b> 관리망 자체가 표적이 됨.</li></ul></div>
+</section>
+
+<section class="ch" id="s2-9">
+  <div class="ch-head"><span class="ch-num">2.9</span><h2>대안과의 비교</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>인밴드 SSH</th><th>BMC 관리망</th><th><button class="t" data-t="consoleserver">콘솔 서버</button></th><th>원격 제어 PDU</th></tr></thead>
+    <tbody>
+      <tr><td>대상</td><td>OS가 살아 있는 서버</td><td>BMC가 있는 서버</td><td>시리얼 포트가 있는 장비</td><td>전원선을 꽂은 장비</td></tr>
+      <tr><td>OS가 멈추면</td><td>못 씀</td><td>씀</td><td>씀</td><td>씀</td></tr>
+      <tr><td>전원 제어</td><td>끄기와 재시작만</td><td>켜기까지 정교하게</td><td>없음</td><td>콘센트 단위</td></tr>
+      <tr><td>화면 보기</td><td>셸</td><td>원격 콘솔</td><td>글자 콘솔</td><td>없음</td></tr>
+      <tr><td>역할</td><td>평소 운영</td><td>기본 관리 통로</td><td>네트워크 장비의 마지막 길</td><td>최후의 전원 리셋</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s2-10">
+  <div class="ch-head"><span class="ch-num">2.10</span><h2>최신 트렌드</h2></div>
+  <h3>1. BMC 취약점이 실제 공격 목록에 오르다 (2025년 6월)</h3>
+  <div class="prose"><ul><li>미국 CISA는 2025년 6월 25일 AMI MegaRAC BMC 펌웨어의 인증 우회 취약점 CVE-2024-54085를 실제로 악용되는 취약점 목록, 즉 <button class="t" data-t="kev">KEV</button>에 올렸습니다. 심각도 점수는 최고점인 10.0입니다.</li><li>이 취약점은 Redfish 접점에서 인증을 건너뛸 수 있게 했습니다. 발견한 보안 회사 Eclypsium은 이것이 KEV에 오른 첫 BMC 취약점이며, 인터넷에 노출된 서버가 1,000대 넘게 보였다고 밝혔습니다.</li><li>관리망을 업무망과 인터넷에서 떼어 두는 일이 선택이 아니라는 점을 보여 줬습니다.</li></ul></div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>아웃오브밴드는 고치러 들어가는 길을 따로 두는 것입니다. 그 길 끝에는 전원까지 끌 수 있는 BMC가 있으므로, 누가 그 길에 들어올 수 있는지를 반드시 좁혀야 합니다.</div>
+</section>
+
+<!-- ============ PART 3 : IPMI 2.0 (Intelligent Platform Management Interface) ============ -->
+<div class="part" id="p3">
+  <div class="pk">PART 3</div>
+  <h2>IPMI 2.0 (Intelligent Platform Management Interface)</h2>
+  <p>여기까지가 BMC로 가는 길이었습니다. 이제 그 길 위에서 BMC와 대화하는 오래된 표준, IPMI 2.0으로 넘어가겠습니다.</p>
+</div>
+
+<section class="ch" id="s3-1">
+  <div class="ch-head"><span class="ch-num">3.1</span><h2>정의</h2></div>
+  <p class="lead"><button class="t" data-t="ipmi">IPMI</button> 2.0, 즉 지능형 플랫폼 관리 인터페이스 2판은 관리 프로그램이 BMC와 짧은 이진 명령을 주고받는 표준입니다.</p>
+  <div class="prose"><ul><li>네트워크로는 UDP 623번 포트를 씁니다. 이 네트워크 접속을 IPMI over LAN이라고 부릅니다.</li><li>2판에서 RMCP+라는 세션 방식이 들어와, 로그인 확인과 암호화를 할 수 있게 됐습니다.</li><li>명령줄 도구 ipmitool이 사실상 표준 도구입니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s3-2">
+  <div class="ch-head"><span class="ch-num">3.2</span><h2>등장 배경</h2></div>
+  <div class="prose"><ul><li>1998년 IPMI 1.0은 서버 안에서 BMC와 대화하는 공통 명령을 정했습니다. 2001년 1.5판이 네트워크 접속을 더했습니다.</li><li>그런데 1.5판의 네트워크 접속은 보안이 약했습니다. 관리 명령이 암호화되지 않은 채 망을 지났습니다.</li><li>블레이드 서버처럼 BMC 여러 개를 함께 다루는 구성도 늘고 있었습니다.</li></ul></div>
+  <div class="callout idea">
+    <span class="say">"그럼 네트워크 접속에 제대로 된 로그인과 암호화를 넣자!"</span>
+    <p>그래서 등장한 것이 바로 <b>IPMI 2.0</b>입니다.</p><ul><li>2004년 2월 Dell, HP, Intel, NEC가 IPMI 2.0을 발표했습니다. SHA-1 기반의 더 강한 인증을 넣었고, 1.5판과 함께 쓸 수 있게 했습니다.</li><li>시리얼 콘솔 화면을 네트워크로 넘기는 <button class="t" data-t="sol">SOL</button>도 2.0판에서 표준이 됐습니다. SOL은 7회차에서 봅니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s3-3">
+  <div class="ch-head"><span class="ch-num">3.3</span><h2>구조</h2></div>
+  <h3>1. 구성 요소</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>구성</th><th>하는 일</th><th>예시</th></tr></thead>
+    <tbody>
+      <tr><td>명령</td><td>기능 묶음 번호와 명령 번호로 된 짧은 이진 메시지</td><td>센서 읽기, 전원 상태 읽기</td></tr>
+      <tr><td>센서 목록 (SDR)</td><td>어떤 센서가 있고 값의 단위가 무엇인지 적은 표</td><td>CPU 온도, 팬 회전수</td></tr>
+      <tr><td>이벤트 로그 (<button class="t" data-t="sel">SEL</button>)</td><td>고장과 경고 기록</td><td>팬 고장, 메모리 오류</td></tr>
+      <tr><td>부품 정보 (FRU)</td><td>보드와 부품의 모델, 시리얼</td><td>메인보드 시리얼</td></tr>
+      <tr><td>세션 (RMCP+)</td><td>로그인 확인과 암호화를 맡는 2판의 세션 방식</td><td>UDP 623</td></tr>
+      <tr><td>암호 묶음 (Cipher Suite)</td><td>인증, 무결성, 암호화 방식을 번호로 고른 조합</td><td>3번, 17번</td></tr>
+      <tr><td>사용자와 권한</td><td>BMC 계정과 권한 단계</td><td>User, Operator, Administrator</td></tr>
+    </tbody>
+  </table></div>
+  <div class="prose"><p>표의 값은 예시입니다.</p></div>
+  <h3>2. 1.5판과 2.0판</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>IPMI 1.5</th><th>IPMI 2.0</th></tr></thead>
+    <tbody>
+      <tr><td>발표</td><td>2001년</td><td>2004년</td></tr>
+      <tr><td>네트워크 세션</td><td>RMCP</td><td>RMCP+</td></tr>
+      <tr><td>인증</td><td>약함</td><td>SHA-1 기반 HMAC</td></tr>
+      <tr><td>암호화</td><td>없음</td><td>있음</td></tr>
+      <tr><td>SOL</td><td>표준 밖</td><td>표준</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s3-4">
+  <div class="ch-head"><span class="ch-num">3.4</span><h2>작동 방식</h2></div>
+  <div class="prose"><p>IPMI over LAN으로 BMC의 센서 값을 읽는 과정입니다.</p><ol><li><b>세션 열기 요청:</b> 관리 프로그램이 BMC의 UDP 623번으로 세션을 열자고 요청하고, 쓸 암호 묶음을 고릅니다.</li><li><b>로그인 확인:</b> <button class="t" data-t="rakp">RAKP</button>라는 네 번의 메시지를 주고받으며 계정과 비밀번호를 확인하고, 이번 세션에 쓸 키를 만듭니다.</li><li><b>명령 보내기:</b> 센서 목록을 읽는 명령을 보냅니다.</li><li><b>응답 받기:</b> BMC가 이진 형식으로 값을 돌려주고, 도구가 이를 사람이 읽는 글자로 바꿉니다.</li><li><b>세션 닫기:</b> 일을 마치면 세션을 닫습니다.</li></ol></div>
+  <details>
+    <summary>Q. 명령으로는 어떻게 쓰나요?</summary>
+  <div class="prose"><p><code>ipmitool -I lanplus -H 10.10.0.21 -U admin -P ******** sdr list</code>처럼 씁니다. lanplus가 2.0판의 RMCP+ 세션을 쓰라는 뜻이고, sdr list가 센서 목록을 읽으라는 뜻입니다. 주소와 계정은 예시입니다.</p></div>
+  </details>
+</section>
+
+<section class="ch" id="s3-5">
+  <div class="ch-head"><span class="ch-num">3.5</span><h2>이점</h2></div>
+  <div class="prose"><ul><li><b>오래된 서버까지 됩니다:</b> 2004년 표준이라서 20년 넘은 세대의 서버도 대부분 IPMI를 받습니다.</li><li><b>가볍습니다:</b> 짧은 이진 메시지라서 작은 BMC에도 부담이 적습니다.</li><li><b>도구가 하나로 통합니다:</b> <button class="t" data-t="ipmitool">ipmitool</button> 하나로 여러 제조사의 기본 기능을 다룹니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s3-6">
+  <div class="ch-head"><span class="ch-num">3.6</span><h2>부재 시 문제</h2></div>
+  <div class="prose"><p>IPMI 같은 공통 명령이 없다고 가정해 보면 이런 일이 생깁니다.</p><ul><li>관리 프로그램을 제조사마다 따로 만들어야 합니다.</li><li><button class="t" data-t="redfish">Redfish</button>를 받지 않는 오래된 서버는 관리할 방법이 없어집니다. 전산실에는 여러 세대의 서버가 섞여 있습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s3-7">
+  <div class="ch-head"><span class="ch-num">3.7</span><h2>단점</h2></div>
+  <div class="prose"><ul><li><b>설계에 박힌 비밀번호 해시 유출:</b> 2013년 RAKP 로그인 과정에서 BMC가 비밀번호의 해시를 내준다는 문제가 공개됐습니다. CVE-2013-4786입니다. 해시를 가져가 오프라인에서 비밀번호를 풀 수 있습니다. 표준 자체의 문제라서 Dell은 패치가 없다고 안내합니다.</li><li><b>암호 묶음 0번:</b> 같은 해 Dan Farmer는 <button class="t" data-t="ciphersuite">암호 묶음</button> 0번을 고르면 아무 비밀번호로나 들어가지는 구현이 여러 제조사에 있다고 밝혔습니다.</li><li><b>확장이 어렵습니다:</b> 이진 명령이라 새 부품을 표현하기 어렵고, 제조사들이 빈칸을 각자 전용 명령으로 채웠습니다.</li><li><b>SHA-1에 기댑니다:</b> 기본 인증이 오래된 해시 방식에 기대고 있습니다.</li></ul><p>그래서 IPMI over LAN을 꺼 두라고 권하는 제조사와 보안 도구가 많습니다.</p></div>
+</section>
+
+<section class="ch" id="s3-8">
+  <div class="ch-head"><span class="ch-num">3.8</span><h2>단점 극복을 위한 대안 기술</h2></div>
+  <h3>1. Redfish로 옮기기</h3>
+  <div class="prose"><ul><li><b>뜻:</b> HTTPS와 <button class="t" data-t="json">JSON</button>으로 된 새 표준으로 옮기고, IPMI over LAN은 꺼 두는 방식입니다. PART 4에서 봅니다.</li><li><b>해결하는 단점:</b> 비밀번호 해시 유출, 확장이 어려움.</li></ul></div>
+  <h3>2. 관리망 격리</h3>
+  <div class="prose"><ul><li><b>뜻:</b> UDP 623번에 닿을 수 있는 출발지를 관리 서버로만 좁히는 방식입니다.</li><li><b>해결하는 단점:</b> 비밀번호 해시 유출. 해시를 요청할 수 있는 사람을 줄입니다.</li></ul></div>
+  <h3>3. 강한 비밀번호와 암호 묶음 제한</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 해시를 가져가도 풀기 어렵게 길고 무작위인 비밀번호를 쓰고, 0번처럼 약한 암호 묶음은 끄는 방식입니다.</li><li><b>해결하는 단점:</b> 암호 묶음 0번, 비밀번호 해시 유출.</li></ul></div>
+</section>
+
+<section class="ch" id="s3-9">
+  <div class="ch-head"><span class="ch-num">3.9</span><h2>대안과의 비교</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>IPMI 2.0</th><th>Redfish</th><th><button class="t" data-t="vendorapi">제조사 전용 API</button></th></tr></thead>
+    <tbody>
+      <tr><td>발표</td><td>2004년</td><td>2015년</td><td>제조사마다</td></tr>
+      <tr><td>형식</td><td>이진 명령</td><td>HTTPS와 JSON</td><td>대부분 HTTPS와 JSON</td></tr>
+      <tr><td>포트</td><td>UDP 623</td><td>TCP 443</td><td>대부분 TCP 443</td></tr>
+      <tr><td>보안</td><td>설계상 약점, 끄기 권장</td><td>강함</td><td>강함</td></tr>
+      <tr><td>받는 서버</td><td>오래된 서버까지 거의 모두</td><td>최근 세대</td><td>그 제조사만</td></tr>
+      <tr><td>표현 범위</td><td>좁음</td><td>넓고 계속 커짐</td><td>그 제조사 기능 전부</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s3-10">
+  <div class="ch-head"><span class="ch-num">3.10</span><h2>최신 트렌드</h2></div>
+  <h3>1. 오래된 서버를 위한 대비책으로 (2025년 10월)</h3>
+  <div class="prose"><ul><li>베어메탈 관리 오픈소스 <button class="t" data-t="metal3">Metal3</button>는 2025년 10월 28일, 기본 브랜치에서 HPE iLO 4 전용 드라이버와 Redfish가 아닌 iLO 5 드라이버를 뺐다고 알렸습니다.</li><li>iLO 5 서버에는 Redfish 드라이버를 권했고, iLO 4 서버에는 IPMI만 남는다고 밝혔습니다.</li><li>새 서버는 Redfish로, Redfish가 없는 오래된 서버만 IPMI로 다루는 흐름입니다.</li></ul></div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>IPMI 2.0은 오래됐고 설계상 약점도 있지만, 오래된 서버에 닿는 유일한 길인 경우가 많습니다. 그래서 끄지 못하고 대비책으로 남겨 둡니다. 학습 포인트 2번의 답이 여기에 있습니다.</div>
+</section>
+
+<!-- ============ PART 4 : Redfish ============ -->
+<div class="part" id="p4">
+  <div class="pk">PART 4</div>
+  <h2>Redfish</h2>
+  <p>여기까지가 오래된 표준이었습니다. 이제 그 후계 표준인 Redfish로 넘어가겠습니다.</p>
+</div>
+
+<section class="ch" id="s4-1">
+  <div class="ch-head"><span class="ch-num">4.1</span><h2>정의</h2></div>
+  <p class="lead"><button class="t" data-t="redfish">Redfish</button>는 관리 프로그램이 HTTPS로 BMC에 접속해 JSON 문서로 정보를 주고받는 관리 표준입니다.</p>
+  <div class="prose"><ul><li>DMTF, 즉 분산 관리 표준 단체가 정합니다. 웹 서비스와 같은 방식이라서 웹 개발 도구를 그대로 씁니다.</li><li>BMC 안의 정보를 주소가 붙은 문서 트리로 보여 줍니다. 맨 위 주소는 항상 <code>/redfish/v1</code>입니다.</li><li>하는 일은 IPMI와 같습니다. 센서 읽기, 전원 제어, 이벤트 로그, 부팅 설정입니다. 거기에 하드웨어 목록과 펌웨어 업데이트, 인증서 관리까지 더합니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s4-2">
+  <div class="ch-head"><span class="ch-num">4.2</span><h2>등장 배경</h2></div>
+  <div class="prose"><ul><li>IPMI를 20년 가까이 쓰면서 한계가 드러났습니다. 보안 설계가 오래됐고, 이진 명령이라 확장하기 어려웠습니다.</li><li>제조사들이 빈칸을 각자 전용 명령으로 채워서, 같은 IPMI라도 제조사마다 따로 맞춰야 했습니다.</li><li>데이터센터는 서버 수천 대를 스크립트로 다루고 싶어 했지만, IPMI는 그런 자동화에 맞지 않았습니다.</li></ul></div>
+  <div class="callout idea">
+    <span class="say">"그럼 웹 API처럼 누구나 읽을 수 있고, 처음부터 암호화된 관리 표준을 새로 만들자!"</span>
+    <p>그래서 등장한 것이 바로 <b>Redfish</b>입니다.</p><ul><li>2015년 8월 4일 <button class="t" data-t="dmtf">DMTF</button>가 Redfish 1.0을 발표했습니다. DMTF 안의 SPMF, 즉 Scalable Platforms Management Forum이 만들었고 Dell, HP, Intel, Lenovo, Supermicro 등이 이끌었습니다.</li><li>이후 해마다 여러 번 새 버전을 내며 스토리지, 네트워크, 가속기까지 범위를 넓히고 있습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s4-3">
+  <div class="ch-head"><span class="ch-num">4.3</span><h2>구조</h2></div>
+  <h3>1. 문서 트리</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>경로</th><th>담는 것</th><th>예시</th></tr></thead>
+    <tbody>
+      <tr><td><code>/redfish/v1</code></td><td>맨 위. 아래 경로 목록</td><td><button class="t" data-t="serviceroot">서비스 루트</button></td></tr>
+      <tr><td><code>/redfish/v1/Systems</code></td><td>서버 본체</td><td>전원 상태, CPU, 메모리, 부팅 설정</td></tr>
+      <tr><td><code>/redfish/v1/Chassis</code></td><td>물리적 상자</td><td>온도, 팬, 전원 공급 장치</td></tr>
+      <tr><td><code>/redfish/v1/Managers</code></td><td>BMC 자신</td><td>펌웨어 버전, 네트워크 설정</td></tr>
+      <tr><td><code>/redfish/v1/SessionService</code></td><td>로그인 세션</td><td>세션 토큰</td></tr>
+      <tr><td><code>/redfish/v1/CertificateService</code></td><td>인증서 관리</td><td>인증서 교체, 서명 요청 만들기</td></tr>
+      <tr><td><code>/redfish/v1/UpdateService</code></td><td>펌웨어 업데이트</td><td>BMC, BIOS 펌웨어</td></tr>
+    </tbody>
+  </table></div>
+  <h3>2. 문서 하나의 모양</h3>
+  <div class="prose"><ul><li>문서마다 자기 주소, 종류, 값이 들어 있습니다.</li><li>다른 문서로 가는 링크를 품고 있어서, 맨 위에서 링크를 따라가면 BMC가 가진 모든 기능을 찾을 수 있습니다.</li><li>표준에 없는 기능은 <code>Oem</code>이라는 칸에 제조사가 따로 넣습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s4-4">
+  <div class="ch-head"><span class="ch-num">4.4</span><h2>작동 방식</h2></div>
+  <div class="prose"><p>Redfish로 서버의 하드웨어 정보를 읽는 과정입니다.</p><ol><li><b>로그인:</b> BMC 주소로 HTTPS 접속해 세션을 만들고, 응답 헤더로 <button class="t" data-t="sessiontoken">토큰</button>을 받습니다.</li><li><b>서버 찾기:</b> <code>/redfish/v1/Systems</code>를 읽어 서버 본체의 주소를 얻습니다.</li><li><b>정보 읽기:</b> 그 주소를 읽어 모델, 시리얼, 전원 상태, CPU와 메모리 요약을 받습니다.</li><li><b>더 따라가기:</b> 필요하면 링크를 따라 메모리, 디스크, 센서 문서까지 읽습니다.</li><li><b>로그아웃:</b> 일을 마치면 세션을 지웁니다. BMC가 받을 수 있는 세션 수에는 한도가 있습니다.</li></ol></div>
+  <pre><code># 1. 로그인: 응답 헤더의 X-Auth-Token을 받음
+curl -k -X POST https://10.10.0.21/redfish/v1/SessionService/Sessions \
+  -H "Content-Type: application/json" \
+  -d '{"UserName": "admin", "Password": "********"}'
+
+# 3. 정보 읽기: 응답 JSON에 Model, SerialNumber, PowerState가 들어 있음
+curl -k https://10.10.0.21/redfish/v1/Systems/1 -H "X-Auth-Token: &lt;토큰&gt;"</code></pre>
+  <div class="prose"><p>주소, 계정, <code>Systems/1</code> 부분은 예시입니다. 제조사마다 다릅니다.</p></div>
+  <details>
+    <summary>Q. 명령마다 붙은 -k는 무슨 뜻인가요?</summary>
+  <div class="prose"><p>인증서 확인을 건너뛰라는 뜻입니다. BMC가 자체 서명 인증서를 쓰면 확인에 실패하므로 많은 예제가 -k를 붙입니다. 암호화는 되지만 상대가 진짜 그 BMC인지는 확인하지 않는 셈입니다. PART 5에서 봅니다.</p></div>
+  </details>
+</section>
+
+<section class="ch" id="s4-5">
+  <div class="ch-head"><span class="ch-num">4.5</span><h2>이점</h2></div>
+  <div class="prose"><ul><li><b>읽기 쉽습니다:</b> 응답이 <button class="t" data-t="json">JSON</button>이라서 사람도, 프로그램도 바로 읽습니다.</li><li><b>처음부터 암호화합니다:</b> HTTPS 위에서 동작하고, 세션 토큰과 역할별 권한을 표준으로 정했습니다.</li><li><b>스스로 설명합니다:</b> 링크를 따라가면 어떤 기능이 있는지 알 수 있어서, 처음 보는 제조사의 서버도 같은 방식으로 탐색합니다.</li><li><b>계속 넓어집니다:</b> DMTF는 2025년 한 해에만 Redfish를 네 번 냈습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s4-6">
+  <div class="ch-head"><span class="ch-num">4.6</span><h2>부재 시 문제</h2></div>
+  <div class="prose"><p>Redfish 없이 IPMI와 제조사 도구만 있다고 가정해 보면 이런 일이 생깁니다.</p><ul><li>하드웨어 목록, <button class="t" data-t="firmware">펌웨어</button> 업데이트, 인증서 교체처럼 IPMI에 없는 일은 제조사 도구로 따로 해야 합니다.</li><li>여러 제조사의 서버를 한 화면에서 보는 제품을 만들려면 제조사마다 연동을 새로 짜야 합니다.</li><li>보안이 약한 IPMI over LAN을 끌 수 없습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s4-7">
+  <div class="ch-head"><span class="ch-num">4.7</span><h2>단점</h2></div>
+  <div class="prose"><ul><li><b>제조사마다 조금씩 다릅니다:</b> 표준에 없는 기능은 <code>Oem</code> 칸에 따로 들어가고, 같은 기능도 주소와 값이 조금씩 다릅니다.</li><li><b>오래된 서버는 받지 않습니다:</b> 몇 세대 전 서버는 IPMI만 됩니다. 그래서 전산실에 두 방식이 섞입니다.</li><li><b>펌웨어 버전마다 다릅니다:</b> 같은 제조사라도 펌웨어 버전마다 받는 기능이 다릅니다.</li><li><b>무겁습니다:</b> <button class="t" data-t="https">HTTPS</button>와 JSON은 IPMI보다 무거워서, 작은 BMC에서는 응답이 느릴 수 있습니다.</li><li><b>인증서 문제를 함께 가져옵니다:</b> HTTPS를 쓰는 만큼 인증서를 믿을 근거가 필요합니다. PART 5에서 봅니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s4-8">
+  <div class="ch-head"><span class="ch-num">4.8</span><h2>단점 극복을 위한 대안 기술</h2></div>
+  <h3>1. 표준 위 공통 관리 소프트웨어</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 여러 제조사의 Redfish 차이와 IPMI를 감싸서 하나의 명령으로 쓰게 하는 소프트웨어입니다. Canonical <button class="t" data-t="maas">MAAS</button>와 OpenStack Ironic이 대표적입니다.</li><li><b>해결하는 단점:</b> 제조사마다 다름, 오래된 서버. MAAS는 BMC가 Redfish를 받으면 IPMI보다 Redfish를 먼저 고릅니다.</li></ul></div>
+  <h3>2. 상호 운용 프로파일</h3>
+  <div class="prose"><ul><li><b>뜻:</b> "이 용도의 서버라면 Redfish의 이 기능은 꼭 있어야 한다"를 문서로 정하고, 도구로 검사하는 방식입니다. DMTF가 검사 도구를 함께 냅니다.</li><li><b>해결하는 단점:</b> 제조사마다 다름, 펌웨어 버전마다 다름.</li></ul></div>
+  <h3>3. 제조사 전용 API</h3>
+  <div class="prose"><ul><li><b>뜻:</b> Dell의 racadm, HPE의 iLO RESTful API처럼 제조사가 직접 주는 관리 도구입니다.</li><li><b>해결하는 단점:</b> 표준에 없는 기능까지 모두 씁니다. 대신 제조사마다 따로 익혀야 합니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s4-9">
+  <div class="ch-head"><span class="ch-num">4.9</span><h2>대안과의 비교</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>Redfish만</th><th>Redfish와 IPMI 함께</th><th>공통 관리 소프트웨어</th><th>제조사 전용 API</th></tr></thead>
+    <tbody>
+      <tr><td>받는 서버</td><td>최근 세대</td><td>거의 모두</td><td>거의 모두</td><td>그 제조사만</td></tr>
+      <tr><td>보안</td><td>강함</td><td>IPMI 쪽이 약점</td><td>아래 방식에 따름</td><td>강함</td></tr>
+      <tr><td>제조사 차이</td><td><button class="t" data-t="oem">Oem</button> 칸만큼</td><td>Oem 칸과 IPMI 전용 명령</td><td>소프트웨어가 흡수</td><td>해당 없음</td></tr>
+      <tr><td>만드는 쪽 부담</td><td>작음</td><td>두 방식을 모두 구현</td><td>그 소프트웨어 운영</td><td>제조사 수만큼</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s4-10">
+  <div class="ch-head"><span class="ch-num">4.10</span><h2>최신 트렌드</h2></div>
+  <h3>1. 인증서 자동 발급이 표준에 (2025년 10월)</h3>
+  <div class="prose"><ul><li>DMTF는 2025년 10월 13일 Redfish 2025.3을 공개했습니다. 사양 문서는 1.23.0판이 됐습니다.</li><li>새 CertificateEnrollment 스키마가 들어가, BMC가 <button class="t" data-t="acme">ACME</button>나 SCEP 같은 표준 방식으로 인증서를 자동으로 받고 갱신하는 모습을 표현할 수 있게 됐습니다. PART 5와 이어집니다.</li><li>같은 릴리스에서 AI와 가속기 인프라 지원도 넓혔습니다. BMC가 다룰 부품이 GPU까지 넓어지고 있습니다.</li></ul></div>
+  <h3>2. Redfish 접점도 표적이 된다 (2025년)</h3>
+  <div class="prose"><ul><li>PART 2의 2.10에서 본 CVE-2024-54085는 Redfish 접점의 인증 우회였습니다. 표준이 안전해도 구현에 구멍이 나면 소용이 없다는 점을 보여 줬습니다.</li></ul></div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>새로 만드는 관리 기능은 Redfish를 기본으로 하고, IPMI는 Redfish가 없는 서버를 위한 대비책으로 둡니다. 두 표준을 모두 받아야 전산실의 여러 세대 서버를 한 화면에서 다룰 수 있습니다.</div>
+</section>
+
+<!-- ============ PART 5 : 자체 서명 인증서 (Self-Signed Certificate) ============ -->
+<div class="part" id="p5">
+  <div class="pk">PART 5</div>
+  <h2>자체 서명 인증서 (Self-Signed Certificate)</h2>
+  <p>여기까지가 BMC와 대화하는 두 표준이었습니다. 이제 Redfish가 HTTPS를 쓰면서 함께 따라온 질문, 상대가 그 장비가 맞는지 무엇으로 믿느냐로 넘어가겠습니다.</p>
+</div>
+
+<section class="ch" id="s5-1">
+  <div class="ch-head"><span class="ch-num">5.1</span><h2>정의</h2></div>
+  <p class="lead"><button class="t" data-t="selfsigned">자체 서명 인증서</button>는 인증 기관이 아니라 자기 자신이 서명한 인증서입니다.</p>
+  <div class="prose"><ul><li>인증서는 "이 공개키는 이 장비의 것이다"라고 적은 문서입니다. 보통은 인증 기관, 즉 CA가 서명해 보증합니다.</li><li>BMC는 출고될 때 스스로 키와 인증서를 만들어 HTTPS를 엽니다. 이 인증서가 자체 서명 인증서입니다.</li><li>암호화는 됩니다. 다만 "이 장비가 맞다"는 제3자의 보증이 없습니다. 그래서 브라우저가 경고를 띄웁니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s5-2">
+  <div class="ch-head"><span class="ch-num">5.2</span><h2>등장 배경</h2></div>
+  <div class="prose"><ul><li>HTTPS를 열려면 인증서가 있어야 합니다. 공개 CA의 인증서는 도메인 이름을 기준으로 발급해서, 주소만 있는 BMC에는 받기 어렵습니다.</li><li>BMC는 공장에서 수천 대씩 나오고, 고객 전산실의 관리망은 인터넷에 닿지 않는 경우가 많습니다.</li><li>그래도 비밀번호가 평문으로 지나가게 둘 수는 없었습니다.</li></ul></div>
+  <div class="callout idea">
+    <span class="say">"그럼 장비가 스스로 인증서를 만들어 일단 암호화부터 하자!"</span>
+    <p>그래서 등장한 것이 바로 <b>자체 서명 인증서</b>입니다.</p><ul><li>1988년 ITU-T의 <button class="t" data-t="x509">X.509</button> 첫 판이 인증서 형식을 정했습니다. 신뢰의 맨 위에 있는 루트 인증서는 원래 자체 서명입니다.</li><li>BMC의 자체 서명 인증서는 이 형식을 그대로 쓰되, 루트처럼 널리 믿어 주는 곳이 없다는 점이 다릅니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s5-3">
+  <div class="ch-head"><span class="ch-num">5.3</span><h2>구조</h2></div>
+  <h3>1. 인증서 안의 내용</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>항목</th><th>뜻</th><th>예시</th></tr></thead>
+    <tbody>
+      <tr><td>주체</td><td>이 인증서의 주인</td><td>CN=idrac-ABC1234</td></tr>
+      <tr><td>발급자</td><td>서명한 쪽. 자체 서명이면 주체와 같습니다</td><td>CN=idrac-ABC1234</td></tr>
+      <tr><td>공개키</td><td>주인의 공개키</td><td>RSA 2048비트</td></tr>
+      <tr><td>유효 기간</td><td>언제부터 언제까지 믿을지</td><td>발급일부터 몇 년</td></tr>
+      <tr><td>주체 대체 이름</td><td>이 인증서로 접속해도 되는 이름과 주소</td><td class="num">10.10.0.21</td></tr>
+      <tr><td>서명</td><td>발급자의 개인키로 만든 서명</td><td>SHA-256 서명</td></tr>
+      <tr><td><button class="t" data-t="fingerprint">지문</button></td><td>인증서 전체를 짧게 줄인 값. 사람이 눈으로 대조합니다</td><td>SHA-256 지문</td></tr>
+    </tbody>
+  </table></div>
+  <div class="prose"><p>표의 값은 예시입니다.</p></div>
+  <h3>2. 믿는 세 가지 방법</h3>
+  <div class="prose"><ul><li><b>처음 본 것을 믿기:</b> 처음 접속할 때 지문을 사람이 확인해 저장하고, 다음부터는 같은 인증서인지 비교합니다. TOFU, 즉 Trust On First Use라고 부릅니다. 2회차에서 본 SSH 호스트 키와 같은 방식입니다.</li><li><b>사설 CA로 다시 발급하기:</b> 조직 안의 CA가 BMC 인증서에 서명하고, 관리 프로그램은 그 CA만 믿습니다.</li><li><b>확인하지 않기:</b> -k처럼 확인을 건너뜁니다. 암호화만 되고 상대는 확인하지 않습니다. 가장 흔하지만 가장 위험합니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s5-4">
+  <div class="ch-head"><span class="ch-num">5.4</span><h2>작동 방식</h2></div>
+  <div class="prose"><p>관리 프로그램이 <button class="t" data-t="tofu">처음 본 것을 믿는 방식</button>으로 BMC 인증서를 다루는 과정입니다.</p><ol><li><b>첫 접속:</b> HTTPS로 BMC에 접속해 인증서를 받습니다. CA 서명이 없어서 자동으로는 믿을 수 없습니다.</li><li><b>지문 확인:</b> 인증서의 지문을 사람에게 보여 주고, 맞다고 승인받습니다.</li><li><b>저장:</b> 승인한 지문을 그 장비의 기록에 저장합니다.</li><li><b>다음 접속:</b> 접속할 때마다 받은 인증서의 지문을 저장한 값과 비교합니다. 같으면 그대로 진행합니다.</li><li><b>바뀌었을 때:</b> 다르면 접속을 멈추고, 바뀐 인증서를 믿을지 사람에게 다시 묻습니다.</li></ol></div>
+  <details>
+    <summary>Q. BMC 인증서는 왜 바뀌나요?</summary>
+  <div class="prose"><p>BMC 펌웨어를 올리거나 초기화하면 인증서를 새로 만드는 경우가 있습니다. 메인보드나 BMC를 교체해도 바뀝니다. 유효 기간이 끝나 새로 만들거나, 운영자가 새 인증서를 올렸을 수도 있습니다. 그런데 누군가 그 장비인 척하고 있어도 똑같이 "바뀌었다"로 보입니다. 그래서 바뀐 인증서를 다시 믿는 일은 사람이 확인하고, 권한이 높은 사람만 하게 막는 경우가 많습니다.</p></div>
+  </details>
+</section>
+
+<section class="ch" id="s5-5">
+  <div class="ch-head"><span class="ch-num">5.5</span><h2>이점</h2></div>
+  <div class="prose"><ul><li><b>바로 암호화합니다:</b> 출고하자마자 별도 준비 없이 HTTPS를 씁니다.</li><li><b>발급 절차가 없습니다:</b> 서버 200대면 인증서 200장을 따로 발급받을 필요가 없습니다. 예시입니다.</li><li><b><button class="t" data-t="airgap">폐쇄망</button>에서도 됩니다:</b> 바깥 CA에 닿지 않아도 동작합니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s5-6">
+  <div class="ch-head"><span class="ch-num">5.6</span><h2>부재 시 문제</h2></div>
+  <div class="prose"><p>BMC에 인증서가 아예 없어서 HTTP로만 접속한다고 가정해 보면 이런 일이 생깁니다.</p><ul><li>BMC 비밀번호와 <button class="t" data-t="sessiontoken">세션 토큰</button>이 평문으로 관리망을 지납니다.</li><li>관리망 안에서 엿보기만 해도 BMC 계정을 얻고, 그 계정으로 서버 전원을 끌 수 있습니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s5-7">
+  <div class="ch-head"><span class="ch-num">5.7</span><h2>단점</h2></div>
+  <div class="prose"><ul><li><b>믿을 근거가 없습니다:</b> 누구나 같은 이름으로 자체 서명 인증서를 만들 수 있습니다. 중간에서 BMC인 척하는 공격을 인증서만으로는 막지 못합니다.</li><li><b>경고에 익숙해집니다:</b> 장비마다 경고가 뜨니, 사람들은 경고를 습관처럼 넘깁니다. 진짜 공격의 경고도 함께 넘기게 됩니다.</li><li><b>바뀔 때를 구분하지 못합니다:</b> 정상적인 교체와 공격이 똑같이 "인증서가 바뀌었다"로 보입니다.</li><li><b>장비마다 따로 관리합니다:</b> 수백 대의 <button class="t" data-t="fingerprint">지문</button>을 하나씩 확인하고 기록해야 합니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s5-8">
+  <div class="ch-head"><span class="ch-num">5.8</span><h2>단점 극복을 위한 대안 기술</h2></div>
+  <h3>1. <button class="t" data-t="privateca">사설 CA</button>로 다시 발급</h3>
+  <div class="prose"><ul><li><b>뜻:</b> BMC가 서명 요청을 만들고, 조직 안의 CA가 서명한 인증서를 BMC에 넣는 방식입니다. Redfish의 CertificateService로 서명 요청 만들기와 인증서 교체를 원격으로 합니다.</li><li><b>해결하는 단점:</b> 믿을 근거가 없음, 경고에 익숙해짐.</li></ul></div>
+  <h3>2. 인증서 자동 발급과 갱신 (ACME, SCEP)</h3>
+  <div class="prose"><ul><li><b>뜻:</b> BMC가 표준 방식으로 CA에 직접 인증서를 요청하고, 기한 전에 알아서 갱신하는 방식입니다. Redfish 2025.3이 이것을 표준에 넣었습니다.</li><li><b>해결하는 단점:</b> 장비마다 따로 관리함.</li></ul></div>
+  <h3>3. 지문 저장과 변경 승인</h3>
+  <div class="prose"><ul><li><b>뜻:</b> 처음 본 것을 믿되, 지문을 저장하고 바뀌면 멈춰서 사람의 승인을 받는 방식입니다.</li><li><b>해결하는 단점:</b> 바뀔 때를 구분하지 못함. 바뀐 순간을 놓치지 않고 사람에게 판단을 넘깁니다.</li></ul></div>
+</section>
+
+<section class="ch" id="s5-9">
+  <div class="ch-head"><span class="ch-num">5.9</span><h2>대안과의 비교</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>자체 서명, 확인 안 함</th><th>자체 서명, 지문 저장</th><th><button class="t" data-t="privateca">사설 CA</button> 발급</th><th>자동 발급 (ACME 등)</th></tr></thead>
+    <tbody>
+      <tr><td>암호화</td><td>됨</td><td>됨</td><td>됨</td><td>됨</td></tr>
+      <tr><td>상대 확인</td><td>안 함</td><td>처음 승인 뒤 비교</td><td>CA 서명으로</td><td>CA 서명으로</td></tr>
+      <tr><td>준비</td><td>없음</td><td>지문 확인 절차</td><td>CA 운영, 장비마다 교체</td><td>CA 운영, BMC 지원 필요</td></tr>
+      <tr><td>인증서가 바뀌면</td><td>모름</td><td>멈추고 다시 승인</td><td>같은 CA면 그대로</td><td>같은 CA면 그대로</td></tr>
+      <tr><td>폐쇄망에서</td><td>됨</td><td>됨</td><td>내부 CA면 됨</td><td>내부 CA면 됨</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s5-10">
+  <div class="ch-head"><span class="ch-num">5.10</span><h2>최신 트렌드</h2></div>
+  <h3>1. 인증서 수명이 짧아진다 (2025년 4월 결정)</h3>
+  <div class="prose"><ul><li>CA/Browser Forum은 2025년 4월 SC-081v3 투표로 공개 <button class="t" data-t="tls">TLS</button> 인증서의 최대 유효 기간을 줄이는 일정을 정했습니다.</li><li>2026년 3월 15일부터 200일, 2027년 3월 15일부터 100일, 2029년 3월 15일부터 47일입니다.</li><li>BMC의 자체 서명 인증서나 사설 CA 인증서에 바로 적용되는 규칙은 아닙니다. 다만 인증서를 손으로 바꾸던 방식이 더는 버티지 못하고, 자동 갱신이 기본이 되는 흐름을 보여 줍니다.</li></ul></div>
+  <h3>2. BMC도 인증서를 스스로 받는다 (2025년 10월)</h3>
+  <div class="prose"><ul><li>PART 4의 4.10에서 본 Redfish 2025.3의 CertificateEnrollment가 이 흐름이 BMC까지 내려온 것입니다. ACME는 RFC 8555, SCEP는 RFC 8894의 표준 방식입니다.</li></ul></div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>자체 서명 인증서는 암호화는 해 주지만 상대가 누구인지는 보증하지 않습니다. 그래서 처음 승인한 지문을 기억하고, 바뀌면 멈춰서 사람이 판단하게 하는 것이 핵심입니다.</div>
+</section>
+
+<!-- ============ PART 6 : 서브: BMC 전용 NIC · 공유 NIC (Dedicated NIC · Shared NIC) ============ -->
+<div class="part" id="p6">
+  <div class="pk">PART 6</div>
+  <h2>서브: BMC 전용 NIC · 공유 NIC (Dedicated NIC · Shared NIC)</h2>
+  <p>여기까지가 필수 키워드였습니다. 서브 키워드인 BMC 전용 NIC와 공유 NIC는 한 줄로 짚고 넘어가겠습니다.</p>
+</div>
+
+<section class="ch" id="s6-1">
+  <div class="ch-head"><span class="ch-num">6.1</span><h2>한 줄 정리</h2></div>
+  <p class="lead">BMC 전용 <button class="t" data-t="nic">NIC</button>는 BMC만 쓰는 관리 포트이고, 공유 NIC는 BMC가 서버의 업무용 포트 하나를 운영체제와 나눠 쓰는 방식입니다.</p>
+  <div class="prose"><ul><li>공유 방식에서는 BMC가 NC-SI라는 보드 안 연결로 업무용 NIC에 붙습니다. NC-SI는 DMTF가 정한 표준이며, 영어로 Network Controller Sideband Interface입니다.</li><li>공유 방식은 케이블이 하나로 끝나서 편합니다. 대신 관리 통신과 업무 통신이 한 선을 타서, PART 2의 아웃오브밴드 분리가 약해집니다.</li><li>스위치 포트 하나에 MAC이 둘 보이는 점도 다릅니다. BMC의 MAC과 운영체제 NIC의 MAC이 함께 보입니다.</li></ul></div>
+</section>
+
+<!-- ============ PART 7 : AstraBase에서는 ============ -->
+<div class="part" id="p7">
+  <div class="pk">PART 7</div>
+  <h2>AstraBase에서는</h2>
+</div>
+
+<section class="ch" id="s7-1">
+  <div class="ch-head"><span class="ch-num">7.1</span><h2>학습 포인트별 연결</h2></div>
+  <p class="lead">이 스터디의 관리 존은 정책 문서에서 <button class="t" data-t="mgmtzone">관리 영역</button>이라고 부릅니다. 아래 내용은 ASB-POL-0001 역할·권한 정책, ASB-POL-0003 용어 정책, ASB-POL-0004 관리 영역 정책을 기준으로 정리했습니다.</p>
+  <div class="prose"><p>먼저 핵심 질문의 답입니다. 서버 본체 전원이 꺼져 있어도 BMC는 대기 전원으로 켜져 있고, 관리망으로 명령을 받습니다. AstraBase는 본체가 아니라 이 BMC에 명령을 보냅니다.</p><ol><li><b>대기 전원으로 돌아가는 별도의 작은 컴퓨터:</b> PART 1과 PART 2입니다. 정책은 관리 영역을 "AstraBase가 서버 BMC에 닿는 망", 즉 접속 경로로 나눕니다. 전원 제어와 원격 콘솔처럼 BMC로 하는 조치는 모두 그 서버가 속한 관리 영역의 접속 경로로 갑니다.</li><li><b>구형 표준과 후계 표준을 둘 다 받아야 하는 이유:</b> PART 3과 PART 4입니다. 전산실에는 Redfish를 받지 않는 오래된 서버가 섞여 있습니다. 그래서 스캔 대역의 연결 테스트는 Redfish와 IPMI 중 하나라도 응답하면 통과로 봅니다.</li><li><b>상대가 그 장비가 맞다고 무엇으로 믿나:</b> PART 5입니다. BMC 인증서가 바뀌면 AstraBase는 그 변경을 승인하거나 거부하는 단계를 둡니다. 처음 믿은 인증서를 기억하고, 바뀌면 사람이 판단하는 방식입니다.</li></ol></div>
+</section>
+
+<section class="ch" id="s7-2">
+  <div class="ch-head"><span class="ch-num">7.2</span><h2>정책에 나타난 개념</h2></div>
+  <div class="prose"><ul><li><b>BMC 주소로 바로 접속합니다:</b> AstraBase는 관리 영역의 서버 BMC 주소로 바로 접속하고, 다른 서버를 거쳐야 하는 서버는 등록하지 않습니다. ASB-POL-0004 SEC-003입니다.</li><li><b>스캔 대역은 BMC 주소만 담습니다:</b> <button class="t" data-t="scanrange">스캔 대역</button>에는 서버 BMC 주소가 있는 범위만 넣고, 서버 OS와 업무망 주소 범위는 넣지 않습니다. 인밴드와 아웃오브밴드를 섞지 않는 규칙입니다. ASB-POL-0004 SEC-004입니다.</li><li><b>Redfish나 IPMI가 응답하면 통과입니다:</b> 연결 테스트는 대역 안 주소 하나 이상이 Redfish나 IPMI에 응답하면 통과입니다. 기본 포트는 각각 TCP 443과 UDP 623입니다. ping으로는 판정하지 않습니다. 살아 있는 장비가 아니라 BMC가 대답하는지를 보기 때문입니다. ASB-POL-0004 SEC-005입니다.</li><li><b>인증서 변경 승인과 IPMI 켜기는 Super Admin만:</b> BMC 권한 표에서 인증서 변경 승인과 거부, 일괄 처리를 포함해 IPMI 켜기, VNC 서버 켜기는 Super Admin만 합니다. 상대를 다시 믿는 일과 약한 길을 여는 일을 가장 높은 권한에 둔 것입니다. ASB-POL-0001 SEC-005입니다.</li><li><b>교체가 의심되는 BMC는 정리하고 다시 인증합니다:</b> 하드웨어 식별자가 같은 서버 중 하나를 고르는 일과, 교체가 의심되는 BMC를 정리하고 다시 인증하는 일은 서버 등록과 수정 권한으로 합니다. ASB-POL-0001 SEC-005입니다.</li><li><b>BMC 비밀번호는 조회 권한에 들어가지 않습니다:</b> 비밀번호 보기는 Super Admin만 합니다. 관리 영역의 공통 접속 정보로 넣은 비밀번호는 Super Admin을 포함해 누구에게도 다시 보여 주지 않습니다. ASB-POL-0001 SEC-005와 ASB-POL-0004 SEC-002입니다.</li><li><b>관리망은 바깥에 열지 않습니다:</b> BMC 주소와 관리망 주소는 포트 포워딩 대상이 될 수 없습니다. ASB-POL-0006 SEC-004입니다. 서브넷 사이 접근 규칙도 관리망으로 가는 길을 기본으로 열지 않습니다. 서비스 서브넷에서 BMC에 닿지 않게 하려는 것입니다. ASB-POL-0009의 판단 기준입니다.</li><li><b>공유 NIC 서버는 사람이 연결합니다:</b> 스위치 포트에 MAC이 여럿 보이면 자동으로 서버에 잇지 않습니다. BMC와 서버 OS가 한 포트를 함께 쓰는 서버도 여기에 걸려 사람이 BMC MAC이나 NIC MAC을 골라 연결합니다. ASB-POL-0008 SEC-004와 판단 기준입니다.</li></ul><p>정책에는 BMC 인증서를 무엇으로 비교하는지, 예를 들어 지문으로 비교하는지는 아직 적혀 있지 않습니다. 정책에 있는 것은 인증서 변경을 승인하고 거부하는 권한까지입니다.</p></div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>AstraBase가 서버를 다루는 길은 언제나 BMC입니다. 그래서 BMC에 닿는 망, BMC와 대화하는 두 표준, BMC를 믿는 근거를 각각 정책으로 지킵니다.</div>
+</section>
+
+<section class="ch" id="refs">
+  <div class="ch-head"><span class="ch-num">+</span><h2>참고</h2></div>
+  <div class="prose"><ul>
+    <li>5회차 · 원격 관리 — BMC와 대역 외 관리 (개인 정리본)</li>
+    <li><a href="https://www.dmtf.org/standards/redfish" target="_blank" rel="noopener">DMTF Redfish 표준</a></li>
+    <li><a href="https://dmtf.org/node/431" target="_blank" rel="noopener">DMTF · Redfish 1.0 발표 (2015-08)</a></li>
+    <li><a href="https://www.dmtf.org/sites/default/files/Redfish_Release_2025.3_Overview.pdf" target="_blank" rel="noopener">DMTF · Redfish Release 2025.3 Overview</a></li>
+    <li><a href="https://www.dmtf.org/sites/default/files/DMTF_Newsletter_December_2025.pdf" target="_blank" rel="noopener">DMTF Newsletter December 2025</a></li>
+    <li><a href="https://intel.com/pressroom/archive/releases/2004/20040218corp_a.htm" target="_blank" rel="noopener">Intel · IPMI 2.0 발표 (2004-02)</a></li>
+    <li><a href="https://www.rapid7.com/blog/post/2013/07/02/a-penetration-testers-guide-to-ipmi/" target="_blank" rel="noopener">Rapid7 · A Penetration Tester's Guide to IPMI (2013)</a></li>
+    <li><a href="https://www.dell.com/support/kbdoc/en-us/000222162/data-domain-ipmi-v2-0-password-hash-disclosure" target="_blank" rel="noopener">Dell · IPMI v2.0 Password Hash Disclosure</a></li>
+    <li><a href="https://groups.google.com/g/metal3-dev/c/5DLDOJ6mZlE" target="_blank" rel="noopener">Metal3 · Notice of removal: iLO 4 and non-Redfish iLO 5 drivers (2025-10)</a></li>
+    <li><a href="https://www.networkworld.com/article/4013368/ami-megarac-authentication-bypass-flaw-is-being-exploitated-cisa-warns.html" target="_blank" rel="noopener">Network World · CISA, AMI MegaRAC 인증 우회 악용 경고 (2025-06)</a></li>
+    <li><a href="https://censys.com/advisory/cve-2024-54085/" target="_blank" rel="noopener">Censys · CVE-2024-54085 Advisory</a></li>
+    <li><a href="https://binarly.io/advisories/brly-2025-020" target="_blank" rel="noopener">Binarly · Supermicro BMC firmware update validation bypass (2025-09)</a></li>
+    <li><a href="https://www.opencompute.org/products/702/flex-secure-control-module-dc-scm-21-model-scm202b" target="_blank" rel="noopener">Flex Secure Control Module DC-SCM 2.1 (OCP Marketplace)</a></li>
+    <li><a href="https://antmicro.com/blog/2025/10/modular-open-source-fpga-soc-dc-scm-2-1-reference-design/" target="_blank" rel="noopener">Antmicro · DC-SCM 2.1 오픈소스 참조 설계 (2025-10)</a></li>
+    <li><a href="https://cabforum.org/2025/04/11/ballot-sc081v3-introduce-schedule-of-reducing-validity-and-data-reuse-periods/" target="_blank" rel="noopener">CA/Browser Forum · Ballot SC-081v3 (2025-04)</a></li>
+    <li><a href="https://www.dmtf.org/sites/default/files/standards/documents/DSP0222_1.2.0.pdf" target="_blank" rel="noopener">DMTF · NC-SI 표준 DSP0222</a></li>
+    <li><a href="https://docs.ubuntu.com/maas/nodes-power-types" target="_blank" rel="noopener">Canonical MAAS · Power types (Redfish 우선)</a></li>
+  </ul></div>
+</section>
+
+<nav class="pager" id="pager" data-no="N6" aria-label="회차 이동"></nav>
+</main>
+</div>
+
+<footer class="site"><div class="container">자료의 오류나 보충할 내용은 <a href="https://github.com/designerbohyun/domain-study/issues">GitHub 이슈</a>로 알려 주세요.</div></footer>
+<script src="../assets/terms.js"></script>
+<script src="../assets/sessions.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

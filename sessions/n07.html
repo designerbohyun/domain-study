@@ -1,0 +1,981 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>7회차 · 전원과 화면 · 네트워크 도메인 스터디</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="../assets/site.css">
+<script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-root="..">
+<header class="site"><nav class="container">
+  <ul><li><a class="brand" href="../">도메인 스터디</a></li></ul>
+  <ul><li><a href="../">GPU 스터디</a></li><li><a href="../network.html">네트워크 스터디</a></li><li><a href="../structure.html">구조도</a></li><li><a href="../glossary.html">용어 사전</a></li></ul>
+</nav></header>
+
+<div class="container doc">
+<aside class="toc"><details open><summary>이 회차 목차</summary><ol id="toc"></ol></details></aside>
+<main>
+<header class="doc-head">
+  <div class="crumb"><a href="../network.html">네트워크 스터디</a> / 장비를 다루기 / 7회차</div>
+  <h1>7회차 · 전원과 화면</h1>
+  <p>지난 6회차에서는 BMC가 무엇인지, 그리고 서버 전원이 꺼져 있어도 BMC가 대기 전원으로 명령을 받는 이유를 봤습니다. 오늘은 그 BMC로 실제 전원과 화면을 다룹니다. 운영체제에 정리할 시간을 주고 끄는 정상 종료와 바로 끊는 강제 끄기, 전원은 그대로 두고 다시 시작하는 리셋과 전원을 끊었다 다시 넣는 전원 재투입, 명령을 보낸 뒤 실제로 그렇게 됐는지 확인하는 전원 상태 확인 순서로 전원을 봅니다. 이어서 화면을 넘겨받는 KVM over IP와 글자 화면을 넘겨받는 SOL을 봅니다. 시리얼 콘솔 리다이렉션은 끝에서 짧게 봅니다.</p>
+  <p>오늘의 핵심 질문은 <b>"OS가 멈춘 서버를 원격으로 되살리는 순서는?"</b>입니다.</p>
+  <p>주제마다 아래 열 가지를 차례대로 짚습니다.</p>
+  <div class="flow" aria-label="주제별 진행 순서">
+    <span><b>1</b>정의</span><span><b>2</b>등장 배경</span><span><b>3</b>구조</span><span><b>4</b>작동 방식</span><span><b>5</b>이점</span><span><b>6</b>부재 시 문제</span><span><b>7</b>단점</span><span><b>8</b>대안 기술</span><span><b>9</b>대안과의 비교</span><span><b>10</b>최신 트렌드</span>
+  </div>
+</header>
+
+<!-- ============ PART 1 : 정상 종료와 강제 끄기 ============ -->
+<div class="part" id="p1">
+  <div class="pk">PART 1</div>
+  <h2>정상 종료와 강제 끄기 (Graceful Shutdown vs Force Off)</h2>
+</div>
+
+<section class="ch" id="s1-1">
+  <div class="ch-head"><span class="ch-num">1.1</span><h2>정의</h2></div>
+  <p class="lead"><button class="t" data-t="graceful">정상 종료</button>는 운영체제에 "꺼질 준비를 하라"고 알려서, 운영체제가 스스로 정리한 뒤 꺼지게 하는 방식입니다. 강제 끄기는 운영체제에 묻지 않고 전원을 바로 끊는 방식입니다.</p>
+  <div class="prose">
+  <ul>
+    <li>정상 종료는 전원 버튼을 짧게 한 번 누른 것과 같습니다. 운영체제가 그 신호를 받아 프로그램을 닫고, 디스크에 쓰던 내용을 마저 쓰고, 스스로 전원을 내립니다.</li>
+    <li>강제 끄기는 전원 버튼을 길게 누르고 있는 것과 같습니다. 운영체제가 무엇을 하고 있든 그 자리에서 꺼집니다.</li>
+    <li>정상 종료는 운영체제가 살아서 신호를 받아야만 동작합니다. 강제 끄기는 운영체제가 멈춰 있어도 동작합니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s1-2">
+  <div class="ch-head"><span class="ch-num">1.2</span><h2>등장 배경</h2></div>
+  <div class="prose">
+  <ul>
+    <li>예전 PC와 서버의 전원 스위치는 전기를 그대로 끊는 기계식 스위치였습니다.</li>
+    <li>스위치를 내리는 순간 디스크에 쓰던 내용이 반쯤 남았고, 다음 부팅 때 파일 시스템 검사에 오래 걸리거나 파일이 깨졌습니다.</li>
+    <li>운영자는 "종료 명령을 먼저 치고, 화면에 꺼도 된다는 문구가 나오면 스위치를 내린다"는 순서를 손으로 지켜야 했습니다.</li>
+  </ul>
+  </div>
+  <div class="callout idea">
+    <span class="say">"그럼 전원 버튼이 운영체제에 먼저 알리고, 운영체제가 정리한 뒤 스스로 끄게 하자!"</span>
+    그래서 등장한 것이 바로 <b>정상 종료</b>입니다.
+    <ul>
+      <li>1996년 Intel, Microsoft, Toshiba가 낸 <button class="t" data-t="acpi">ACPI</button>, 즉 운영체제가 전원을 관리하는 표준이 전원 버튼을 운영체제가 받는 신호로 바꿨습니다.</li>
+      <li>같은 표준이 "버튼을 오래 누르면 운영체제와 상관없이 꺼진다"는 비상 동작도 함께 정했습니다. 이것이 강제 끄기의 원형입니다.</li>
+      <li>BMC는 이 두 가지 버튼 동작을 원격으로 대신 눌러 줍니다. IPMI에서는 <code>chassis power soft</code>와 <code>chassis power off</code>, Redfish에서는 <code>GracefulShutdown</code>과 <code>ForceOff</code>입니다.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="ch" id="s1-3">
+  <div class="ch-head"><span class="ch-num">1.3</span><h2>구조</h2></div>
+  <h3>1. 구성 요소</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>구성</th><th>하는 일</th><th>예시</th></tr></thead>
+    <tbody>
+      <tr><td>BMC 전원 제어</td><td>원격 명령을 받아 보드의 전원 버튼 신호를 대신 냅니다</td><td>Redfish Reset 동작</td></tr>
+      <tr><td>ACPI 전원 버튼 신호</td><td>운영체제에 "버튼이 눌렸다"고 알리는 신호</td><td>정상 종료 요청</td></tr>
+      <tr><td>운영체제의 종료 처리</td><td>신호를 받아 서비스를 멈추고 디스크를 정리합니다</td><td>리눅스 systemd</td></tr>
+      <tr><td>종료 대기 시간</td><td>서비스가 멈추기를 기다리는 시간</td><td>systemd 기본 90초</td></tr>
+      <tr><td>전원 공급 차단</td><td>운영체제와 상관없이 메인 전원을 끊습니다</td><td><button class="t" data-t="forceoff">강제 끄기</button></td></tr>
+    </tbody>
+  </table></div>
+  <div class="prose">
+  <p>표의 값은 예시입니다.</p>
+  </div>
+  <h3>2. 명령 이름 비교</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>동작</th><th>IPMI (ipmitool)</th><th>Redfish ResetType</th></tr></thead>
+    <tbody>
+      <tr><td>정상 종료</td><td><code>chassis power soft</code></td><td><code>GracefulShutdown</code></td></tr>
+      <tr><td>강제 끄기</td><td><code>chassis power off</code></td><td><code>ForceOff</code></td></tr>
+      <tr><td>켜기</td><td><code>chassis power on</code></td><td><code>On</code></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s1-4">
+  <div class="ch-head"><span class="ch-num">1.4</span><h2>작동 방식</h2></div>
+  <h3>1. 정상 종료</h3>
+  <div class="prose">
+  <ol>
+    <li><b>요청:</b> 관리 프로그램이 <button class="t" data-t="bmc">BMC</button>에 <code>GracefulShutdown</code>을 보냅니다.</li>
+    <li><b>버튼 신호:</b> BMC가 전원 버튼을 짧게 누른 신호를 보드에 냅니다.</li>
+    <li><b>운영체제 처리:</b> 운영체제가 신호를 받아 실행 중인 서비스를 차례로 멈추고, 디스크에 남은 내용을 씁니다.</li>
+    <li><b>스스로 꺼짐:</b> 정리가 끝나면 운영체제가 보드에 "이제 꺼도 된다"고 알리고, 전원이 내려갑니다.</li>
+  </ol>
+  </div>
+  <h3>2. 강제 끄기</h3>
+  <div class="prose">
+  <ol>
+    <li><b>요청:</b> 관리 프로그램이 BMC에 <code>ForceOff</code>를 보냅니다.</li>
+    <li><b>차단:</b> BMC가 메인 전원을 바로 끊습니다. 운영체제는 아무 신호도 받지 못합니다.</li>
+    <li><b>BMC는 그대로:</b> BMC는 대기 전원으로 계속 켜져 있어서, 바로 다시 켜는 명령을 받을 수 있습니다.</li>
+  </ol>
+  </div>
+  <details>
+    <summary>Q. 정상 종료를 보냈는데 서버가 안 꺼지면요?</summary>
+  <div class="prose">
+  <p>운영체제가 멈춰 있거나, 전원 버튼 신호를 무시하도록 설정돼 있으면 정상 종료는 아무 일도 일으키지 않습니다. BMC는 신호를 냈으니 명령은 성공으로 답할 수 있습니다. 그래서 정상 종료 뒤에는 정해 둔 시간만큼 기다리며 전원 상태를 확인하고, 그래도 켜져 있으면 강제 끄기로 넘어갑니다. PART 3에서 다시 봅니다.</p>
+  </div>
+  </details>
+</section>
+
+<section class="ch" id="s1-5">
+  <div class="ch-head"><span class="ch-num">1.5</span><h2>이점</h2></div>
+  <div class="prose">
+  <ul>
+    <li><b>데이터를 지킵니다:</b> 정상 종료는 디스크에 쓰던 내용을 마저 쓰고 끕니다. 다음 부팅 때 파일 시스템 복구가 필요 없습니다.</li>
+    <li><b>작업이 정리됩니다:</b> <button class="t" data-t="kubernetes">쿠버네티스</button> 같은 시스템은 종료 신호를 받으면 그 서버의 작업을 다른 서버로 옮길 시간을 얻습니다.</li>
+    <li><b>멈춘 서버도 끌 수 있습니다:</b> 강제 끄기는 운영체제가 완전히 멈춘 서버에도 통합니다. 현장에 가서 버튼을 길게 누를 필요가 없습니다.</li>
+    <li><b>상황에 맞게 고릅니다:</b> 두 동작이 따로 있어서, 평소에는 정상 종료를 쓰고 비상시에만 강제 끄기를 씁니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s1-6">
+  <div class="ch-head"><span class="ch-num">1.6</span><h2>부재 시 문제</h2></div>
+  <p class="lead">두 동작이 나뉘어 있지 않다고 가정해 보면 이런 일이 생깁니다.</p>
+  <div class="prose">
+  <ul>
+    <li>강제 끄기만 있다면 끌 때마다 디스크에 쓰던 내용이 날아갈 위험을 집니다.</li>
+    <li><button class="t" data-t="graceful">정상 종료</button>만 있다면 운영체제가 멈춘 서버는 원격으로 끌 방법이 없습니다.</li>
+    <li>어떤 방식으로 꺼졌는지 구분되지 않아서, 다음 부팅에서 생긴 문제의 원인을 좁히기 어렵습니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s1-7">
+  <div class="ch-head"><span class="ch-num">1.7</span><h2>단점</h2></div>
+  <div class="prose">
+  <ul>
+    <li><b>정상 종료는 끝을 보장하지 않습니다:</b> 운영체제가 응답하지 않으면 아무 일도 일어나지 않습니다. 언제까지 기다릴지 사람이 정해야 합니다.</li>
+    <li><b>정상 종료는 느릴 수 있습니다:</b> 멈추지 않는 서비스가 있으면 종료 대기 시간을 다 채운 뒤에야 꺼집니다.</li>
+    <li><b>강제 끄기는 데이터를 잃을 수 있습니다:</b> 쓰던 파일, 학습 중이던 <button class="t" data-t="checkpoint">체크포인트</button>가 깨질 수 있습니다.</li>
+    <li><b>강제 끄기는 원인을 지웁니다:</b> 멈춘 순간의 메모리 상태가 사라져서, 왜 멈췄는지 나중에 알기 어렵습니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s1-8">
+  <div class="ch-head"><span class="ch-num">1.8</span><h2>단점 극복을 위한 대안 기술</h2></div>
+  <h3>1. 시간 제한을 둔 단계적 종료</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> 정상 종료를 먼저 보내고, 정해 둔 시간 안에 꺼지지 않으면 자동으로 강제 끄기를 보내는 방식입니다. 베어메탈 관리 도구들이 흔히 이 순서를 씁니다.</li>
+    <li><b>해결하는 단점:</b> 정상 종료는 끝을 보장하지 않음.</li>
+  </ul>
+  </div>
+  <h3>2. 작업 비우기 후 종료</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> 끄기 전에 그 서버에 새 작업이 들어오지 않게 막고, 돌고 있는 작업을 옮기거나 끝낸 뒤 끄는 방식입니다. 쿠버네티스의 drain이 대표적입니다.</li>
+    <li><b>해결하는 단점:</b> 강제 끄기는 데이터를 잃을 수 있음. 끄기 전에 작업을 먼저 치웁니다.</li>
+  </ul>
+  </div>
+  <h3>3. <button class="t" data-t="nmi">NMI</button>로 덤프 받기</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> NMI, 즉 운영체제가 무시할 수 없는 진단용 인터럽트를 BMC로 보내, 멈춘 운영체제가 메모리 덤프를 남기고 재시작하게 하는 방식입니다. Redfish에서는 <code>Nmi</code>입니다.</li>
+    <li><b>해결하는 단점:</b> 강제 끄기는 원인을 지움. 끄기 전에 원인 분석 자료를 남깁니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s1-9">
+  <div class="ch-head"><span class="ch-num">1.9</span><h2>대안과의 비교</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>정상 종료</th><th><button class="t" data-t="forceoff">강제 끄기</button></th><th>단계적 종료</th><th>작업 비우기 후 종료</th></tr></thead>
+    <tbody>
+      <tr><td>운영체제가 멈췄을 때</td><td>동작 안 함</td><td>동작</td><td>시간이 지나면 강제로 동작</td><td>비우기 단계에서 막힘</td></tr>
+      <tr><td>데이터 손실</td><td>거의 없음</td><td>있을 수 있음</td><td>대부분 없음</td><td>거의 없음</td></tr>
+      <tr><td>걸리는 시간</td><td>수십 초에서 수 분</td><td>즉시</td><td>정상 종료 대기 시간만큼</td><td>작업이 끝날 때까지</td></tr>
+      <tr><td>쓰는 때</td><td>계획된 점검</td><td>응답 없는 서버</td><td>자동화된 운영</td><td>작업이 도는 서버</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s1-10">
+  <div class="ch-head"><span class="ch-num">1.10</span><h2>최신 트렌드</h2></div>
+  <h3>1. 종료 신호를 받는 쪽이 넓어짐 (2025년)</h3>
+  <div class="prose">
+  <ul>
+    <li><button class="t" data-t="kubernetes">쿠버네티스</button>는 리눅스 노드에서 1.21부터 노드 종료를 감지해 작업을 정리하는 기능을 기본으로 켜 왔습니다.</li>
+    <li>2025년 8월 나온 쿠버네티스 1.34에서는 같은 기능의 윈도 노드 버전이 베타가 되어 기본으로 켜졌습니다.</li>
+    <li>BMC가 보낸 정상 종료 신호가 운영체제를 거쳐 작업 단위까지 전달되는 흐름입니다. 반대로 강제 끄기에는 이 정리가 전혀 일어나지 않습니다.</li>
+  </ul>
+  </div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>정상 종료는 운영체제에 부탁하는 것이고, 강제 끄기는 전원을 끊는 것입니다. 부탁은 거절되거나 무시될 수 있어서, 정상 종료 뒤에는 반드시 실제로 꺼졌는지 확인합니다.</div>
+</section>
+
+<!-- ============ PART 2 : 리셋과 전원 재투입 ============ -->
+<div class="part" id="p2">
+  <div class="pk">PART 2</div>
+  <h2>리셋과 전원 재투입 (Reset &amp; Power Cycle)</h2>
+  <p>여기까지가 끄는 두 가지 방법이었습니다. 이제 다시 시작하는 두 가지 방법, 리셋과 전원 재투입으로 넘어가겠습니다.</p>
+</div>
+
+<section class="ch" id="s2-1">
+  <div class="ch-head"><span class="ch-num">2.1</span><h2>정의</h2></div>
+  <p class="lead"><button class="t" data-t="hardreset">리셋</button>은 전원을 그대로 둔 채 보드에 "처음부터 다시 시작하라"는 신호를 주는 방식입니다. 전원 재투입은 전원을 실제로 끊었다가 다시 넣는 방식입니다.</p>
+  <div class="prose">
+  <ul>
+    <li>리셋은 PC 앞면의 리셋 버튼과 같습니다. 전기는 계속 흐르고, CPU만 처음으로 돌아갑니다. Redfish에서는 <code>ForceRestart</code>입니다.</li>
+    <li>전원 재투입은 강제 끄기와 켜기를 이어서 하는 것과 같습니다. 부품에 전기가 한 번 빠졌다가 다시 들어갑니다. Redfish에서는 <code>PowerCycle</code>입니다.</li>
+    <li>둘 다 운영체제에 묻지 않습니다. 운영체제에 정리할 시간을 주고 다시 시작하는 것은 <code>GracefulRestart</code>로 따로 있습니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s2-2">
+  <div class="ch-head"><span class="ch-num">2.2</span><h2>등장 배경</h2></div>
+  <div class="prose">
+  <ul>
+    <li>운영체제가 멈췄을 때 가장 빠른 복구는 다시 시작하는 것입니다. 그런데 끄고 켜는 데는 시간이 걸리고, 매번 전원을 흔드는 것은 부품에도 부담이었습니다.</li>
+    <li>반대로 리셋만으로는 안 풀리는 고장도 있었습니다. GPU나 네트워크 카드가 이상한 상태에 걸리면, 전기가 한 번 빠져야만 처음 상태로 돌아왔습니다.</li>
+  </ul>
+  </div>
+  <div class="callout idea">
+    <span class="say">"그럼 가볍게 다시 시작하는 방법과, 전기를 완전히 뺐다 넣는 방법을 따로 두자!"</span>
+    그래서 등장한 것이 바로 <b>리셋과 전원 재투입의 구분</b>입니다.
+    <ul>
+      <li>1998년 <button class="t" data-t="ipmi">IPMI</button> 1.0이 원격 명령으로 <code>hard reset</code>과 <code>power cycle</code>을 나눠 정했습니다.</li>
+      <li>Redfish는 2024.4 릴리스에서 <code>FullPowerCycle</code>을 더해, BMC까지 포함한 장비 전체의 전원을 빼는 동작을 따로 부를 수 있게 했습니다.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="ch" id="s2-3">
+  <div class="ch-head"><span class="ch-num">2.3</span><h2>구조</h2></div>
+  <h3>1. 다시 시작하는 방법들</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>동작</th><th>전원이 빠지는 범위</th><th>운영체제에 알림</th><th>Redfish ResetType</th></tr></thead>
+    <tbody>
+      <tr><td>정상 재시작</td><td>없음</td><td>알림</td><td><code>GracefulRestart</code></td></tr>
+      <tr><td>리셋</td><td>없음</td><td>알리지 않음</td><td><code>ForceRestart</code></td></tr>
+      <tr><td>전원 재투입</td><td>서버 본체</td><td>알리지 않음</td><td><code>PowerCycle</code></td></tr>
+      <tr><td>전체 전원 재투입</td><td>BMC를 포함한 장비 전체</td><td>알리지 않음</td><td><code>FullPowerCycle</code></td></tr>
+      <tr><td>콘센트 재투입</td><td>장비 전체, 바깥에서 끊음</td><td>알리지 않음</td><td><button class="t" data-t="pdu">PDU</button> 콘센트 제어</td></tr>
+    </tbody>
+  </table></div>
+  <h3>2. 무엇이 다시 처음으로 돌아가나</h3>
+  <div class="prose">
+  <ul>
+    <li><b>리셋:</b> CPU와 메모리 내용은 처음으로 돌아갑니다. 전기가 계속 흐르는 부품, 예를 들어 일부 카드의 펌웨어 상태는 그대로 남을 수 있습니다.</li>
+    <li><b>전원 재투입:</b> 서버 본체의 부품이 모두 전기를 잃었다가 다시 켜집니다. BMC는 대기 전원으로 계속 살아 있습니다.</li>
+    <li><b>전체 전원 재투입:</b> BMC까지 다시 켜집니다. BMC가 다시 올라오는 동안에는 원격 관리도 잠시 끊깁니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s2-4">
+  <div class="ch-head"><span class="ch-num">2.4</span><h2>작동 방식</h2></div>
+  <h3>1. 리셋</h3>
+  <div class="prose">
+  <ol>
+    <li><b>요청:</b> 관리 프로그램이 BMC에 <code>ForceRestart</code>를 보냅니다.</li>
+    <li><b>리셋 신호:</b> BMC가 보드의 리셋 선에 신호를 줍니다.</li>
+    <li><b>다시 시작:</b> CPU가 처음부터 펌웨어를 실행하고, 부팅이 시작됩니다. 전원 상태는 내내 켜짐입니다.</li>
+  </ol>
+  </div>
+  <h3>2. <button class="t" data-t="powercycle">전원 재투입</button></h3>
+  <div class="prose">
+  <ol>
+    <li><b>요청:</b> 관리 프로그램이 BMC에 <code>PowerCycle</code>을 보냅니다.</li>
+    <li><b>끄기:</b> BMC가 메인 전원을 끊습니다. 전원 상태가 꺼짐으로 바뀝니다.</li>
+    <li><b>잠시 대기:</b> 부품에서 전기가 빠지도록 잠깐 기다립니다.</li>
+    <li><b>켜기:</b> BMC가 다시 전원을 넣고, 부팅이 시작됩니다.</li>
+  </ol>
+  </div>
+  <details>
+    <summary>Q. 서버가 이미 꺼져 있을 때 전원 재투입을 보내면요?</summary>
+  <div class="prose">
+  <p>제품마다 다릅니다. 그냥 켜는 BMC도 있고, 꺼진 서버에는 할 수 없다며 거절하는 BMC도 있습니다. Redfish도 2025.3 릴리스에서 <code>PowerCycle</code>과 <code>FullPowerCycle</code>의 동작을 다시 명확히 하는 수정을 냈습니다. 그래서 보내기 전에 전원 상태를 먼저 읽는 것이 안전합니다.</p>
+  </div>
+  </details>
+</section>
+
+<section class="ch" id="s2-5">
+  <div class="ch-head"><span class="ch-num">2.5</span><h2>이점</h2></div>
+  <div class="prose">
+  <ul>
+    <li><b>리셋은 빠릅니다:</b> 전원을 끄고 켜는 과정이 없어서, 멈춘 운영체제를 가장 빨리 다시 띄웁니다.</li>
+    <li><b>전원 재투입은 깊게 풉니다:</b> 리셋으로 안 풀리는 <button class="t" data-t="gpu">GPU</button>나 카드의 이상 상태를, 전기를 한 번 빼서 처음으로 돌립니다.</li>
+    <li><b>현장 출동을 줄입니다:</b> 예전에는 전원선을 뽑았다 꽂으러 가야 했던 일을 원격으로 합니다.</li>
+    <li><b>단계를 나눌 수 있습니다:</b> 가벼운 리셋부터 시도하고, 안 되면 전원 재투입, 그래도 안 되면 콘센트 재투입처럼 순서를 정할 수 있습니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s2-6">
+  <div class="ch-head"><span class="ch-num">2.6</span><h2>부재 시 문제</h2></div>
+  <p class="lead"><button class="t" data-t="hardreset">리셋</button>과 전원 재투입이 구분되지 않는다고 가정해 보면 이런 일이 생깁니다.</p>
+  <div class="prose">
+  <ul>
+    <li>매번 전원을 완전히 내렸다 올려야 해서 복구가 느려집니다.</li>
+    <li>리셋만 있다면 카드 이상처럼 전기를 빼야 풀리는 고장은 원격으로 고칠 수 없습니다.</li>
+    <li>"재시작했다"는 기록만 남아서, 실제로 전원이 빠졌는지 아닌지를 나중에 알 수 없습니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s2-7">
+  <div class="ch-head"><span class="ch-num">2.7</span><h2>단점</h2></div>
+  <div class="prose">
+  <ul>
+    <li><b>둘 다 운영체제를 무시합니다:</b> 리셋과 전원 재투입은 강제 끄기처럼 쓰던 데이터를 잃을 수 있습니다.</li>
+    <li><b>이름이 제품마다 다릅니다:</b> 화면에 "재시작"이라고만 쓰여 있으면 리셋인지 전원 재투입인지 정상 재시작인지 알 수 없습니다.</li>
+    <li><b><button class="t" data-t="bmc">BMC</button>까지 멈추면 소용없습니다:</b> BMC 자체가 응답하지 않으면 어떤 원격 명령도 닿지 않습니다.</li>
+    <li><b>반복하면 부품에 부담입니다:</b> 전원을 자주 흔들면 전원 공급 장치와 부품에 부담이 쌓입니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s2-8">
+  <div class="ch-head"><span class="ch-num">2.8</span><h2>단점 극복을 위한 대안 기술</h2></div>
+  <h3>1. 정상 재시작</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> 운영체제에 재시작을 요청해, 정리한 뒤 다시 켜지게 하는 방식입니다. Redfish의 <code>GracefulRestart</code>입니다.</li>
+    <li><b>해결하는 단점:</b> 둘 다 운영체제를 무시함.</li>
+  </ul>
+  </div>
+  <h3>2. 원격 제어 <button class="t" data-t="pdu">PDU</button>의 콘센트 재투입</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> 랙 전원 분배기에서 그 장비의 콘센트를 껐다 켜는 방식입니다. BMC까지 전기가 빠집니다.</li>
+    <li><b>해결하는 단점:</b> BMC까지 멈추면 소용없음.</li>
+  </ul>
+  </div>
+  <h3>3. BMC 자체 재시작</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> 서버는 그대로 두고 BMC만 다시 시작하는 방식입니다. Redfish에서는 Managers 쪽의 Reset 동작으로 합니다.</li>
+    <li><b>해결하는 단점:</b> BMC가 반쯤 멈춰서 명령을 제대로 처리하지 못할 때, 서버를 건드리지 않고 BMC만 되살립니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s2-9">
+  <div class="ch-head"><span class="ch-num">2.9</span><h2>대안과의 비교</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>리셋</th><th><button class="t" data-t="powercycle">전원 재투입</button></th><th>정상 재시작</th><th>PDU 콘센트 재투입</th></tr></thead>
+    <tbody>
+      <tr><td>전기가 빠지는 범위</td><td>없음</td><td>서버 본체</td><td>없음</td><td>장비 전체</td></tr>
+      <tr><td>운영체제 정리</td><td>없음</td><td>없음</td><td>있음</td><td>없음</td></tr>
+      <tr><td>BMC가 멈췄을 때</td><td>불가</td><td>불가</td><td>불가</td><td>가능</td></tr>
+      <tr><td>풀리는 고장</td><td>운영체제 멈춤</td><td>카드, GPU 이상 상태까지</td><td>운영체제가 살아 있을 때만</td><td>BMC 멈춤까지</td></tr>
+      <tr><td>속도</td><td>가장 빠름</td><td>중간</td><td>운영체제 종료 시간만큼</td><td>느림</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s2-10">
+  <div class="ch-head"><span class="ch-num">2.10</span><h2>최신 트렌드</h2></div>
+  <h3>1. 전원 재투입의 범위를 나눠 부름 (2024년부터 2025년)</h3>
+  <div class="prose">
+  <ul>
+    <li>DMTF는 <button class="t" data-t="redfish">Redfish</button> 2024.4 릴리스에서 <code>FullPowerCycle</code>을 더했습니다. 서버 본체만 껐다 켜는 <code>PowerCycle</code>과, BMC를 포함한 장비 전체를 껐다 켜는 동작을 다른 이름으로 부르게 된 것입니다.</li>
+    <li>2025.3 릴리스의 변경 기록에는 두 동작의 의미를 명확히 하는 수정이 들어갔습니다. 같은 "재시작" 버튼이라도 어디까지 전기가 빠지는지를 표준이 더 세밀하게 구분하는 흐름입니다.</li>
+  </ul>
+  </div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>리셋은 전원을 두고 CPU만 처음으로 돌리고, 전원 재투입은 전기를 실제로 뺐다 넣습니다. 리셋으로 안 풀리는 고장이 있어서 두 동작을 따로 둡니다.</div>
+</section>
+
+<!-- ============ PART 3 : 전원 상태 확인 ============ -->
+<div class="part" id="p3">
+  <div class="pk">PART 3</div>
+  <h2>전원 상태 확인 (Power State Verification)</h2>
+  <p>여기까지가 다시 시작하는 방법이었습니다. 이제 명령을 보낸 뒤 실제로 그렇게 됐는지 확인하는 일, 전원 상태 확인으로 넘어가겠습니다.</p>
+</div>
+
+<section class="ch" id="s3-1">
+  <div class="ch-head"><span class="ch-num">3.1</span><h2>정의</h2></div>
+  <p class="lead"><button class="t" data-t="powerstate">전원 상태 확인</button>은 전원 명령을 보낸 뒤, 서버의 전원이 실제로 원하는 상태가 됐는지 BMC에 다시 물어 확인하는 일입니다.</p>
+  <div class="prose">
+  <ul>
+    <li>전원 명령에는 세 단계가 있습니다. 명령을 보낸 것, BMC가 받아들인 것, 서버가 실제로 그 상태가 된 것입니다.</li>
+    <li>BMC가 "받았다"고 답해도 서버가 꺼졌다는 뜻은 아닙니다. 정상 종료처럼 운영체제가 처리해야 하는 명령은 특히 그렇습니다.</li>
+    <li>Redfish에서는 서버 정보의 <code>PowerState</code> 값을 읽습니다. 값은 <code>On</code>, <code>Off</code>, <code>PoweringOn</code>, <code>PoweringOff</code> 같은 것입니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s3-2">
+  <div class="ch-head"><span class="ch-num">3.2</span><h2>등장 배경</h2></div>
+  <div class="prose">
+  <ul>
+    <li>원격 전원 제어가 생기자 운영자는 버튼을 누른 뒤 화면의 "성공"만 보고 자리를 떠나곤 했습니다.</li>
+    <li>그런데 정상 종료를 보낸 서버가 운영체제 멈춤으로 계속 켜져 있거나, 켜기를 보낸 서버가 부팅 도중 멈춰 있는 일이 잦았습니다.</li>
+    <li>"성공"이 명령 접수를 뜻하는지 실제 결과를 뜻하는지 구분하지 않으면, 꺼진 줄 알았던 서버가 계속 돌고 있었습니다.</li>
+  </ul>
+  </div>
+  <div class="callout idea">
+    <span class="say">"그럼 명령을 받은 것과 실제로 바뀐 것을 따로 보고, 실제 상태를 다시 읽어 확인하자!"</span>
+    그래서 등장한 것이 바로 <b>전원 상태 확인</b>입니다.
+    <ul>
+      <li>IPMI는 처음부터 <code>chassis power status</code>로 지금 전원이 켜져 있는지 읽는 명령을 따로 두었습니다.</li>
+      <li>2015년 <button class="t" data-t="redfish">Redfish</button> 1.0은 전원 명령 같은 오래 걸리는 동작을 "받았다"는 응답과 "끝났다"는 결과로 나누고, 진행 상황을 따라가는 작업 모니터를 정했습니다.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="ch" id="s3-3">
+  <div class="ch-head"><span class="ch-num">3.3</span><h2>구조</h2></div>
+  <h3>1. 명령의 세 단계</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>단계</th><th>뜻</th><th>어디서 아나</th><th>예시</th></tr></thead>
+    <tbody>
+      <tr><td>보냄</td><td>관리 프로그램이 BMC에 요청을 보냄</td><td>요청 기록</td><td>끄기 버튼을 누름</td></tr>
+      <tr><td>받아들여짐</td><td>BMC가 요청을 이해하고 처리하기로 함</td><td>응답 코드</td><td>Redfish 202 Accepted, 204 No Content</td></tr>
+      <tr><td>실제로 바뀜</td><td>서버 전원이 원하는 상태가 됨</td><td>전원 상태 값</td><td><code>PowerState</code>가 <code>Off</code></td></tr>
+    </tbody>
+  </table></div>
+  <h3>2. 확인 방법</h3>
+  <div class="prose">
+  <ul>
+    <li><b>다시 읽기:</b> 정해 둔 간격으로 <code>PowerState</code>를 읽어, 원하는 값이 될 때까지 봅니다.</li>
+    <li><b><button class="t" data-t="taskmonitor">작업 모니터</button>:</b> BMC가 202 응답과 함께 준 작업 주소를 따라가 끝났는지 봅니다.</li>
+    <li><b>이벤트 받기:</b> BMC가 상태가 바뀔 때 알려 주도록 구독해 둡니다. Redfish의 EventService입니다.</li>
+    <li><b>콘솔로 보기:</b> 전원 값만으로 모르는 것, 예를 들어 켜졌지만 부팅 도중 멈춘 것은 PART 4와 PART 5의 화면으로 봅니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s3-4">
+  <div class="ch-head"><span class="ch-num">3.4</span><h2>작동 방식</h2></div>
+  <p class="lead">정상 종료를 보낸 뒤 실제로 꺼졌는지 확인하는 흐름입니다.</p>
+  <div class="prose">
+  <ol>
+    <li><b>먼저 읽기:</b> 명령을 보내기 전에 <code>PowerState</code>를 읽습니다. 이미 꺼져 있으면 보내지 않습니다.</li>
+    <li><b>보내기:</b> <code>GracefulShutdown</code>을 보냅니다.</li>
+    <li><b>접수 확인:</b> BMC 응답이 성공이면 "받아들여짐"까지 온 것입니다. 실패면 여기서 멈추고 이유를 봅니다.</li>
+    <li><b>기다리며 읽기:</b> 몇 초 간격으로 <code>PowerState</code>를 다시 읽습니다. <code>PoweringOff</code>를 거쳐 <code>Off</code>가 되면 끝입니다.</li>
+    <li><b>시간 초과:</b> 정해 둔 시간이 지나도 <code>On</code>이면, 운영체제가 신호를 처리하지 못한 것입니다. 콘솔로 화면을 보거나 <button class="t" data-t="forceoff">강제 끄기</button>로 넘어갑니다.</li>
+    <li><b>기록:</b> 누가 어떤 명령을 보냈고, 언제 실제로 바뀌었는지 함께 남깁니다.</li>
+  </ol>
+  </div>
+  <details>
+    <summary>Q. 전원이 켜짐이면 서버가 정상이라는 뜻인가요?</summary>
+  <div class="prose">
+  <p>아닙니다. 전원 상태는 전기가 들어가 있는지만 알려 줍니다. 운영체제가 멈춰 있어도 전원은 켜짐입니다. 오늘 핵심 질문처럼 운영체제가 멈춘 서버는 전원 값으로는 정상처럼 보입니다. 그래서 전원 상태와 화면을 함께 봅니다.</p>
+  </div>
+  </details>
+</section>
+
+<section class="ch" id="s3-5">
+  <div class="ch-head"><span class="ch-num">3.5</span><h2>이점</h2></div>
+  <div class="prose">
+  <ul>
+    <li><b>"성공"의 뜻이 분명해집니다:</b> 명령 접수와 실제 결과를 나눠 보여 주면, 운영자가 꺼지지 않은 서버를 꺼졌다고 믿는 일이 없어집니다.</li>
+    <li><b>다음 단계를 정할 수 있습니다:</b> 정상 종료가 시간 안에 끝나지 않았다는 사실이 강제 끄기로 넘어갈 근거가 됩니다.</li>
+    <li><b>바깥에서 바뀐 것도 잡습니다:</b> 누군가 현장에서 버튼을 눌러 끈 것도, 주기적으로 읽으면 알 수 있습니다. 예를 들어 <button class="t" data-t="ironic">OpenStack Ironic</button>은 전원 상태를 기본 60초마다 다시 읽어 맞춥니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s3-6">
+  <div class="ch-head"><span class="ch-num">3.6</span><h2>부재 시 문제</h2></div>
+  <p class="lead"><button class="t" data-t="powerstate">전원 상태</button>를 확인하지 않는다고 가정해 보면 이런 일이 생깁니다.</p>
+  <div class="prose">
+  <ul>
+    <li>화면에는 "꺼짐 완료"가 떠 있는데, 서버는 계속 켜져 있고 작업도 계속 돕니다.</li>
+    <li>점검하려고 끈 줄 알았던 서버에서 부품을 빼다가 사고가 날 수 있습니다.</li>
+    <li>켜기를 보낸 서버가 부팅 도중 멈춰도, 아무도 모른 채 "사용 가능"으로 남습니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s3-7">
+  <div class="ch-head"><span class="ch-num">3.7</span><h2>단점</h2></div>
+  <div class="prose">
+  <ul>
+    <li><b>읽는 간격만큼 늦습니다:</b> 다시 읽기 방식은 간격 사이에 바뀐 것을 바로 알지 못합니다.</li>
+    <li><b>자주 읽으면 <button class="t" data-t="bmc">BMC</button>가 버거워합니다:</b> BMC는 작은 컴퓨터라서, 수백 대를 짧은 간격으로 읽으면 응답이 느려지거나 실패합니다.</li>
+    <li><b>값이 늦게 바뀌는 BMC가 있습니다:</b> 실제로는 꺼졌는데 BMC의 값이 몇 초 늦게 바뀌기도 합니다.</li>
+    <li><b>전원만 압니다:</b> 켜짐이어도 운영체제가 살아 있는지는 알 수 없습니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s3-8">
+  <div class="ch-head"><span class="ch-num">3.8</span><h2>단점 극복을 위한 대안 기술</h2></div>
+  <h3>1. 이벤트 구독</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> BMC가 전원 상태가 바뀔 때 직접 알려 주게 하는 방식입니다. Redfish <button class="t" data-t="redfishevent">EventService</button>로 구독합니다.</li>
+    <li><b>해결하는 단점:</b> 읽는 간격만큼 늦음, 자주 읽으면 BMC가 버거워함.</li>
+  </ul>
+  </div>
+  <h3>2. 작업 모니터 따라가기</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> BMC가 명령을 받으며 준 작업 주소를 따라가, 그 명령이 끝났는지를 직접 묻는 방식입니다.</li>
+    <li><b>해결하는 단점:</b> 값이 늦게 바뀌는 BMC. 명령 하나의 끝을 따로 확인합니다.</li>
+  </ul>
+  </div>
+  <h3>3. 운영체제 쪽 확인 함께 쓰기</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> 전원 값과 함께 서버의 네트워크 응답이나 운영체제 에이전트 신호를 같이 보는 방식입니다.</li>
+    <li><b>해결하는 단점:</b> 전원만 앎. 켜져 있지만 운영체제가 멈춘 상태를 구분합니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s3-9">
+  <div class="ch-head"><span class="ch-num">3.9</span><h2>대안과의 비교</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>다시 읽기</th><th><button class="t" data-t="redfishevent">이벤트 구독</button></th><th>작업 모니터</th><th>운영체제 쪽 확인</th></tr></thead>
+    <tbody>
+      <tr><td>알게 되는 시점</td><td>다음 읽기 때</td><td>바뀐 즉시</td><td>그 명령이 끝났을 때</td><td>운영체제가 응답할 때</td></tr>
+      <tr><td>BMC 부담</td><td>간격에 따라 큼</td><td>작음</td><td>작음</td><td>없음</td></tr>
+      <tr><td>BMC 지원</td><td>모든 BMC</td><td>BMC마다 다름</td><td>BMC마다 다름</td><td>BMC와 무관</td></tr>
+      <tr><td>아는 것</td><td>전원 값</td><td>전원 값 변화</td><td>명령의 끝</td><td>운영체제가 살아 있는지</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s3-10">
+  <div class="ch-head"><span class="ch-num">3.10</span><h2>최신 트렌드</h2></div>
+  <h3>1. 관리 도구는 여전히 다시 읽기로 맞춤 (2025년 기준 문서)</h3>
+  <div class="prose">
+  <ul>
+    <li><button class="t" data-t="ironic">OpenStack Ironic</button> 문서는 지금도 전원 상태를 주기적으로 다시 읽어 맞추는 방식을 기본으로 설명합니다. 기본 간격은 60초입니다.</li>
+    <li>같은 문서는 IPMI로 많은 서버를 짧은 간격으로 읽으면 실패와 재시도가 늘 수 있다며, 간격을 300초로 늘리거나 동시에 읽는 수를 줄이라고 권합니다.</li>
+    <li>이벤트 구독이 있어도 BMC마다 지원이 달라서, 다시 읽기를 바탕에 두는 흐름입니다.</li>
+  </ul>
+  </div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>BMC가 "받았다"고 답한 것은 서버가 바뀌었다는 뜻이 아닙니다. 전원 명령은 실제 전원 상태를 다시 읽어 확인해야 끝납니다.</div>
+</section>
+
+<!-- ============ PART 4 : KVM over IP ============ -->
+<div class="part" id="p4">
+  <div class="pk">PART 4</div>
+  <h2>KVM over IP (Keyboard · Video · Mouse over IP)</h2>
+  <p>여기까지가 전원이었습니다. 이제 화면으로 넘어가서, 서버의 키보드와 화면과 마우스를 원격으로 넘겨받는 KVM over IP를 보겠습니다.</p>
+</div>
+
+<section class="ch" id="s4-1">
+  <div class="ch-head"><span class="ch-num">4.1</span><h2>정의</h2></div>
+  <p class="lead"><button class="t" data-t="kvmip">KVM over IP</button>는 서버에 꽂힌 모니터, 키보드, 마우스를 네트워크로 넘겨받아 원격에서 서버 화면을 보고 조작하는 기능입니다.</p>
+  <div class="prose">
+  <ul>
+    <li>여기서 KVM은 Keyboard, Video, Mouse의 머리글자입니다. 리눅스의 가상화 기술 KVM, 즉 Kernel-based Virtual Machine과는 이름만 같고 전혀 다른 것입니다.</li>
+    <li>BMC에 들어 있는 KVM over IP를 보통 원격 콘솔, 가상 콘솔이라고 부릅니다. 웹 브라우저에서 서버 화면이 그대로 보입니다.</li>
+    <li>운영체제와 상관없이 동작합니다. BIOS 설정 화면, 부팅 화면, 운영체제가 멈춘 마지막 화면까지 볼 수 있습니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s4-2">
+  <div class="ch-head"><span class="ch-num">4.2</span><h2>등장 배경</h2></div>
+  <div class="prose">
+  <ul>
+    <li>서버마다 모니터와 키보드를 붙이면 랙에 자리가 모자랐습니다. 그래서 먼저 한 벌의 모니터와 키보드를 여러 서버에 돌려 쓰는 <button class="t" data-t="kvmswitch">KVM 스위치</button>가 나왔습니다.</li>
+    <li>그래도 KVM 스위치 앞에 사람이 앉아 있어야 했습니다. 원격 접속 프로그램은 운영체제가 살아 있어야만 동작해서, 부팅 화면이나 멈춘 화면은 볼 수 없었습니다.</li>
+  </ul>
+  </div>
+  <div class="callout idea">
+    <span class="say">"그럼 서버의 화면 신호를 BMC가 받아서 네트워크로 보내고, 키보드와 마우스 입력은 거꾸로 넣어 주자!"</span>
+    그래서 등장한 것이 바로 <b>KVM over IP</b>입니다.
+    <ul>
+      <li>처음에는 KVM 스위치에 네트워크 기능을 붙인 별도 장비로 나왔습니다.</li>
+      <li>이후 HPE iLO, Dell iDRAC 같은 서버 BMC에 원격 콘솔로 들어가면서, 서버마다 기본으로 붙는 기능이 됐습니다.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="ch" id="s4-3">
+  <div class="ch-head"><span class="ch-num">4.3</span><h2>구조</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구성</th><th>하는 일</th><th>예시</th></tr></thead>
+    <tbody>
+      <tr><td>화면 받기</td><td>서버의 화면 출력을 BMC가 직접 받습니다</td><td>BMC 칩에 든 그래픽 기능</td></tr>
+      <tr><td>화면 압축</td><td>바뀐 부분만 골라 압축해 네트워크로 보냅니다</td><td>영상 압축</td></tr>
+      <tr><td>가상 키보드와 마우스</td><td>BMC가 서버에 USB 키보드와 마우스인 척 붙습니다</td><td>가상 USB 장치</td></tr>
+      <tr><td><button class="t" data-t="virtualmedia">가상 미디어</button></td><td>운영자 PC의 ISO 파일을 서버에 USB처럼 꽂습니다</td><td>OS 설치 이미지</td></tr>
+      <tr><td>보는 프로그램</td><td>운영자 쪽에서 화면을 띄웁니다</td><td>웹 브라우저 HTML5 화면, 예전 Java 프로그램</td></tr>
+      <tr><td>세션 관리</td><td>누가 보고 있는지, 몇 명까지 볼지 정합니다</td><td>보기 전용, 조작 가능</td></tr>
+    </tbody>
+  </table></div>
+  <div class="prose">
+  <p>표의 값은 예시입니다.</p>
+  </div>
+</section>
+
+<section class="ch" id="s4-4">
+  <div class="ch-head"><span class="ch-num">4.4</span><h2>작동 방식</h2></div>
+  <div class="prose">
+  <ol>
+    <li><b>로그인:</b> 운영자가 <button class="t" data-t="bmc">BMC</button>에 로그인하고 원격 콘솔을 엽니다.</li>
+    <li><b>세션 시작:</b> BMC가 화면 전송 세션을 열고, 운영자 브라우저와 연결합니다.</li>
+    <li><b>화면 전송:</b> BMC가 서버 화면을 받아, 바뀐 부분을 압축해 계속 보냅니다.</li>
+    <li><b>입력 전달:</b> 운영자가 누른 키와 마우스 움직임을 BMC가 받아, 가상 USB 장치로 서버에 넣습니다.</li>
+    <li><b>종료:</b> 창을 닫으면 세션이 끝납니다. 서버는 아무 영향 없이 계속 돕니다.</li>
+  </ol>
+  </div>
+  <details>
+    <summary>Q. 운영체제가 멈춘 서버에서도 화면이 보이나요?</summary>
+  <div class="prose">
+  <p>보입니다. BMC는 서버의 화면 출력을 그대로 받기 때문에, 운영체제가 멈춘 순간의 마지막 화면이 그대로 남아 있습니다. 리눅스 커널 오류 메시지처럼 원인을 알려 주는 글자가 화면에 남아 있는 경우가 많습니다.</p>
+  </div>
+  </details>
+</section>
+
+<section class="ch" id="s4-5">
+  <div class="ch-head"><span class="ch-num">4.5</span><h2>이점</h2></div>
+  <div class="prose">
+  <ul>
+    <li><b>운영체제 밖을 봅니다:</b> <button class="t" data-t="bios">BIOS</button> 설정, 부팅 순서 선택, 디스크 오류 메시지처럼 운영체제가 뜨기 전 화면을 원격으로 봅니다.</li>
+    <li><b>멈춘 원인을 봅니다:</b> 운영체제가 멈춘 마지막 화면으로, 리셋하기 전에 원인을 기록할 수 있습니다.</li>
+    <li><b>현장에 가지 않습니다:</b> 가상 미디어와 함께 쓰면 OS 설치까지 원격으로 끝냅니다.</li>
+    <li><b>무엇이든 보입니다:</b> 그래픽 화면이 필요한 설치 프로그램이나 설정 도구도 그대로 다룹니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s4-6">
+  <div class="ch-head"><span class="ch-num">4.6</span><h2>부재 시 문제</h2></div>
+  <p class="lead">KVM over IP가 없다고 가정해 보면 이런 일이 생깁니다.</p>
+  <div class="prose">
+  <ul>
+    <li>부팅이 멈춘 서버는 원인을 보려면 사람이 전산실에 가서 모니터를 꽂아야 합니다.</li>
+    <li>전원 명령만 있으면 운영체제가 왜 멈췄는지 모른 채 <button class="t" data-t="hardreset">리셋</button>만 반복하게 됩니다.</li>
+    <li>BIOS 설정 하나를 바꾸려고 서버마다 현장에 가야 합니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s4-7">
+  <div class="ch-head"><span class="ch-num">4.7</span><h2>단점</h2></div>
+  <div class="prose">
+  <ul>
+    <li><b>강한 권한입니다:</b> 원격 콘솔을 잡으면 서버 앞에 앉은 것과 같습니다. 로그인 화면이 없는 상태라면 바로 조작할 수 있습니다.</li>
+    <li><b>대역폭과 반응 속도:</b> 화면을 계속 보내야 해서, 관리망이 느리면 화면이 끊기고 입력이 늦습니다.</li>
+    <li><b>제조사마다 다릅니다:</b> 화면 전송 방식이 표준이 아니라서, 관리 프로그램이 제조사마다 따로 붙여야 합니다.</li>
+    <li><b>자동화가 어렵습니다:</b> 그림으로 된 화면이라 프로그램이 읽고 처리하기 어렵습니다.</li>
+    <li><b>오래된 방식의 보안 문제:</b> 예전 Java 프로그램 방식이나 암호화 없는 <button class="t" data-t="vnc">VNC</button> 방식은 보안 위험이 큽니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s4-8">
+  <div class="ch-head"><span class="ch-num">4.8</span><h2>단점 극복을 위한 대안 기술</h2></div>
+  <h3>1. <button class="t" data-t="sol">SOL</button>과 시리얼 콘솔</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> 그림 대신 글자만 주고받는 콘솔입니다. PART 5에서 봅니다.</li>
+    <li><b>해결하는 단점:</b> 대역폭과 반응 속도, 자동화가 어려움. 글자라서 가볍고 기록하기 쉽습니다.</li>
+  </ul>
+  </div>
+  <h3>2. HTML5 원격 콘솔</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> 별도 프로그램 설치 없이 웹 브라우저만으로 화면을 보는 방식입니다. 최근 BMC는 대부분 이 방식을 기본으로 씁니다.</li>
+    <li><b>해결하는 단점:</b> 오래된 방식의 보안 문제.</li>
+  </ul>
+  </div>
+  <h3>3. 관리 도구가 콘솔을 대신 열어 주기</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> 운영자가 BMC에 직접 들어가지 않고, 관리 도구가 권한을 확인한 뒤 콘솔을 열어 주는 방식입니다. OpenStack Ironic의 그래픽 콘솔 기능이 예입니다.</li>
+    <li><b>해결하는 단점:</b> 강한 권한, 제조사마다 다름. 권한 확인과 기록을 한 곳에서 하고, 제조사 차이를 도구가 감쌉니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s4-9">
+  <div class="ch-head"><span class="ch-num">4.9</span><h2>대안과의 비교</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>BMC 원격 콘솔</th><th><button class="t" data-t="sol">SOL</button></th><th>별도 KVM over IP 장비</th><th>운영체제 원격 접속</th></tr></thead>
+    <tbody>
+      <tr><td>보이는 것</td><td>그래픽 화면 전체</td><td>글자 화면</td><td>그래픽 화면 전체</td><td>운영체제 화면만</td></tr>
+      <tr><td>운영체제가 멈췄을 때</td><td>보임</td><td>보임</td><td>보임</td><td>안 보임</td></tr>
+      <tr><td>BIOS 화면</td><td>보임</td><td>리다이렉션을 켜면 보임</td><td>보임</td><td>안 보임</td></tr>
+      <tr><td>필요한 대역폭</td><td>큼</td><td>작음</td><td>큼</td><td>중간</td></tr>
+      <tr><td>기록과 자동화</td><td>어려움</td><td>쉬움</td><td>어려움</td><td>중간</td></tr>
+      <tr><td>예</td><td>iDRAC, iLO 가상 콘솔</td><td><code>ipmitool sol activate</code></td><td>랙용 IP KVM</td><td>SSH, 원격 데스크톱</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s4-10">
+  <div class="ch-head"><span class="ch-num">4.10</span><h2>최신 트렌드</h2></div>
+  <h3>1. 브라우저 전용으로 정리 (2025년)</h3>
+  <div class="prose">
+  <ul>
+    <li>Dell은 2025년 6월 나온 <button class="t" data-t="idrac">iDRAC</button>9 7.20.30.50 릴리스 노트에서 가상 콘솔과 가상 미디어의 Java, ActiveX, 기존 HTML5 방식을 제거했다고 밝혔습니다. 남은 방식은 eHTML5, 즉 개선된 브라우저 방식입니다.</li>
+  </ul>
+  </div>
+  <h3>2. 관리 도구가 원격 콘솔을 품음 (2025년)</h3>
+  <div class="prose">
+  <ul>
+    <li>OpenStack Ironic은 2025.1 릴리스에서 Redfish로 Dell iDRAC, HPE iLO, Supermicro 서버의 그래픽 콘솔을 열고 브라우저로 보여 주는 기능을 넣었습니다.</li>
+    <li>다만 문서는 이 구성에서 내부 VNC 서버가 암호화와 인증 없이 열린다며, 바깥 접근을 막으라고 경고합니다.</li>
+  </ul>
+  </div>
+  <h3>3. 값싼 IP KVM 장비의 보안 문제 (2025년 12월)</h3>
+  <div class="prose">
+  <ul>
+    <li>2025년 12월 저가 IP KVM 장비인 Sipeed NanoKVM에서 문서에 없던 마이크와 여러 보안 문제가 알려졌습니다. 제조사는 이후 많은 문제를 고쳤다고 전해집니다.</li>
+    <li>SANS 인터넷 스톰 센터는 2026년 1월 IP KVM 장비를 통한 대역 외 접근 위험을 다시 짚었습니다. 화면을 넘겨주는 장비가 곧 서버 앞자리라는 점을 보여 줍니다.</li>
+  </ul>
+  </div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>KVM over IP의 KVM은 키보드, 화면, 마우스입니다. 원격 콘솔을 여는 것은 서버 앞에 앉는 것과 같아서, 전원 제어보다 강한 권한으로 다룹니다.</div>
+</section>
+
+<!-- ============ PART 5 : SOL ============ -->
+<div class="part" id="p5">
+  <div class="pk">PART 5</div>
+  <h2>SOL (Serial over LAN)</h2>
+  <p>여기까지가 그래픽 화면이었습니다. 이제 그림 대신 글자만 주고받는 가벼운 콘솔, SOL로 넘어가겠습니다.</p>
+</div>
+
+<section class="ch" id="s5-1">
+  <div class="ch-head"><span class="ch-num">5.1</span><h2>정의</h2></div>
+  <p class="lead"><button class="t" data-t="sol">SOL</button>은 서버의 시리얼 포트로 나가는 글자 화면을 BMC가 받아서, 관리망으로 넘겨주는 기능입니다.</p>
+  <div class="prose">
+  <ul>
+    <li>시리얼 포트는 글자를 한 글자씩 주고받는 오래된 통신 포트입니다. 서버는 부팅 메시지와 커널 메시지를 이 포트로도 내보낼 수 있습니다.</li>
+    <li>SOL은 그 글자를 BMC가 가로채 IPMI 세션에 실어 보냅니다. 운영자는 터미널에서 서버의 글자 화면을 그대로 봅니다.</li>
+    <li>AstraBase 용어 정책에서는 이것을 시리얼 콘솔이라고 부릅니다. 화면에는 SOL 콘솔이나 글자 콘솔이라고 쓰지 않습니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s5-2">
+  <div class="ch-head"><span class="ch-num">5.2</span><h2>등장 배경</h2></div>
+  <div class="prose">
+  <ul>
+    <li>서버와 네트워크 장비는 오래전부터 시리얼 포트에 콘솔을 내보냈습니다. 그 글자를 보려면 노트북을 시리얼 케이블로 직접 꽂거나, 시리얼 포트를 모아 주는 <button class="t" data-t="consoleserver">콘솔 서버</button>를 따로 깔아야 했습니다.</li>
+    <li>원격 그래픽 콘솔은 무겁고 제조사마다 달라서, 글자만 보면 되는 일에도 큰 화면을 띄워야 했습니다.</li>
+  </ul>
+  </div>
+  <div class="callout idea">
+    <span class="say">"그럼 BMC가 시리얼 포트의 글자를 받아서, 이미 깔린 관리망으로 보내 주자!"</span>
+    그래서 등장한 것이 바로 <b>SOL</b>입니다.
+    <ul>
+      <li>2004년 IPMI 2.0이 SOL을 표준 기능으로 넣었습니다. 같은 판에서 암호화된 세션 방식인 RMCP+도 함께 들어왔습니다.</li>
+      <li>명령줄 도구 ipmitool의 <code>sol activate</code>가 지금도 가장 흔하게 쓰는 방법입니다.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="ch" id="s5-3">
+  <div class="ch-head"><span class="ch-num">5.3</span><h2>구조</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구성</th><th>하는 일</th><th>예시</th></tr></thead>
+    <tbody>
+      <tr><td>서버의 시리얼 출력</td><td>BIOS와 운영체제가 글자를 시리얼 포트로 내보냅니다</td><td>리눅스 <code>console=ttyS0,115200</code></td></tr>
+      <tr><td>BMC의 가로채기</td><td>시리얼 포트로 나가는 글자를 BMC가 받습니다</td><td>보드 안 시리얼 연결</td></tr>
+      <tr><td>IPMI 세션</td><td>글자를 관리망으로 실어 나릅니다</td><td>UDP 623, <button class="t" data-t="rmcp">RMCP+</button></td></tr>
+      <tr><td>운영자 터미널</td><td>글자를 보여 주고 키 입력을 보냅니다</td><td><code>ipmitool -I lanplus ... sol activate</code></td></tr>
+      <tr><td>통신 속도</td><td>서버와 BMC가 맞춰야 하는 글자 전송 속도</td><td>115200 bps</td></tr>
+    </tbody>
+  </table></div>
+  <div class="prose">
+  <p>표의 값은 예시입니다.</p>
+  </div>
+</section>
+
+<section class="ch" id="s5-4">
+  <div class="ch-head"><span class="ch-num">5.4</span><h2>작동 방식</h2></div>
+  <div class="prose">
+  <ol>
+    <li><b>서버 쪽 준비:</b> BIOS와 운영체제가 글자를 시리얼 포트로도 내보내도록 설정합니다. 이것이 PART 6의 <button class="t" data-t="serialredirect">시리얼 콘솔 리다이렉션</button>입니다.</li>
+    <li><b>세션 열기:</b> 운영자가 BMC에 IPMI 세션으로 로그인하고 SOL을 켭니다.</li>
+    <li><b>글자 전달:</b> 서버가 시리얼 포트로 낸 글자를 BMC가 모아 관리망으로 보냅니다.</li>
+    <li><b>입력 전달:</b> 운영자가 친 키를 BMC가 받아 서버의 시리얼 포트로 넣습니다.</li>
+    <li><b>세션 닫기:</b> 정해진 탈출 키를 누르거나 세션을 끝내면 연결이 끊깁니다.</li>
+  </ol>
+  </div>
+  <details>
+    <summary>Q. 리셋하면서 부팅 메시지를 보고 싶으면요?</summary>
+  <div class="prose">
+  <p>SOL 창을 먼저 열어 두고, 다른 창에서 리셋을 보냅니다. 그러면 BIOS 화면부터 커널이 올라오는 메시지까지 처음부터 글자로 남습니다. 오늘 핵심 질문의 마지막 단계, 즉 되살아났는지 확인하는 데 쓰는 방법입니다.</p>
+  </div>
+  </details>
+</section>
+
+<section class="ch" id="s5-5">
+  <div class="ch-head"><span class="ch-num">5.5</span><h2>이점</h2></div>
+  <div class="prose">
+  <ul>
+    <li><b>가볍습니다:</b> 글자만 주고받아서 느린 관리망에서도 잘 됩니다.</li>
+    <li><b>기록이 쉽습니다:</b> 화면이 글자라서 그대로 파일로 남기고, 검색하고, 다른 사람에게 붙여 보낼 수 있습니다.</li>
+    <li><b>자동화가 쉽습니다:</b> 프로그램이 글자를 읽고 특정 메시지를 기다렸다가 키를 넣을 수 있습니다.</li>
+    <li><b>표준입니다:</b> <button class="t" data-t="ipmi">IPMI</button> 표준이라서 제조사가 달라도 같은 명령으로 엽니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s5-6">
+  <div class="ch-head"><span class="ch-num">5.6</span><h2>부재 시 문제</h2></div>
+  <p class="lead">SOL이 없다고 가정해 보면 이런 일이 생깁니다.</p>
+  <div class="prose">
+  <ul>
+    <li>부팅 메시지 몇 줄을 보려고 매번 무거운 그래픽 콘솔을 띄워야 합니다.</li>
+    <li>커널 오류처럼 길게 지나가는 메시지는 화면에서 사라져 기록이 남지 않습니다.</li>
+    <li>시리얼 포트 글자를 보려면 <button class="t" data-t="consoleserver">콘솔 서버</button>를 따로 깔거나 사람이 케이블을 꽂으러 가야 합니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s5-7">
+  <div class="ch-head"><span class="ch-num">5.7</span><h2>단점</h2></div>
+  <div class="prose">
+  <ul>
+    <li><b>미리 설정해야 합니다:</b> BIOS와 운영체제가 시리얼로 글자를 내보내지 않으면 SOL 창은 비어 있습니다.</li>
+    <li><b>그림은 안 됩니다:</b> 그래픽 설치 화면이나 그래픽 BIOS 설정은 보이지 않습니다.</li>
+    <li><b><button class="t" data-t="ipmi">IPMI</button>에 기댑니다:</b> SOL은 IPMI 위에서 동작합니다. 보안 때문에 IPMI over LAN을 꺼 두면 SOL도 함께 막힙니다.</li>
+    <li><b>속도가 맞아야 합니다:</b> 서버와 BMC의 통신 속도가 다르면 글자가 깨져 보입니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s5-8">
+  <div class="ch-head"><span class="ch-num">5.8</span><h2>단점 극복을 위한 대안 기술</h2></div>
+  <h3>1. 브라우저 시리얼 콘솔</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> BMC 웹 화면이 IPMI 없이 브라우저 연결로 시리얼 콘솔을 보여 주는 방식입니다. <button class="t" data-t="openbmc">OpenBMC</button>의 웹 서버가 이런 연결을 제공합니다.</li>
+    <li><b>해결하는 단점:</b> IPMI에 기댐.</li>
+  </ul>
+  </div>
+  <h3>2. KVM over IP</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> 그래픽 화면 전체를 넘겨받는 원격 콘솔입니다. PART 4에서 봤습니다.</li>
+    <li><b>해결하는 단점:</b> 그림은 안 됨, 미리 설정해야 함.</li>
+  </ul>
+  </div>
+  <h3>3. 콘솔 서버</h3>
+  <div class="prose">
+  <ul>
+    <li><b>뜻:</b> 여러 장비의 실제 시리얼 포트를 케이블로 모아, 네트워크로 접속하게 하는 별도 장비입니다.</li>
+    <li><b>해결하는 단점:</b> BMC가 없는 스위치 같은 장비의 시리얼 콘솔도 원격으로 봅니다.</li>
+  </ul>
+  </div>
+</section>
+
+<section class="ch" id="s5-9">
+  <div class="ch-head"><span class="ch-num">5.9</span><h2>대안과의 비교</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>구분</th><th>IPMI SOL</th><th>브라우저 시리얼 콘솔</th><th><button class="t" data-t="kvmip">KVM over IP</button></th><th>콘솔 서버</th></tr></thead>
+    <tbody>
+      <tr><td>보이는 것</td><td>글자</td><td>글자</td><td>그래픽 전체</td><td>글자</td></tr>
+      <tr><td>통로</td><td>IPMI 세션</td><td>BMC 웹 연결</td><td>BMC 웹 연결</td><td>별도 장비</td></tr>
+      <tr><td>미리 설정</td><td>시리얼 출력 필요</td><td>시리얼 출력 필요</td><td>필요 없음</td><td>시리얼 출력 필요</td></tr>
+      <tr><td>대상</td><td>BMC가 있는 서버</td><td>BMC가 있는 서버</td><td>BMC가 있는 서버</td><td>시리얼 포트가 있는 모든 장비</td></tr>
+      <tr><td>기록과 자동화</td><td>쉬움</td><td>쉬움</td><td>어려움</td><td>쉬움</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="ch" id="s5-10">
+  <div class="ch-head"><span class="ch-num">5.10</span><h2>최신 트렌드</h2></div>
+  <h3>1. IPMI를 끄는 쪽으로 (2025년 기준 제조사 문서)</h3>
+  <div class="prose">
+  <ul>
+    <li>HPE는 iLO 문서에서 IPMI를 이전 방식과의 호환용으로만 두고, <button class="t" data-t="redfish">Redfish</button>를 쓰라고 권합니다.</li>
+    <li>Dell 문서도 최근 iDRAC 세대에서 IPMI over LAN의 기본값을 꺼짐으로 둔다고 밝히고 있습니다.</li>
+    <li>SOL은 IPMI 위에서 동작하므로, IPMI를 끈 현장에서는 SOL을 켜는 일이 따로 결정할 일이 됩니다.</li>
+  </ul>
+  </div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>SOL은 가볍고 기록하기 좋은 글자 콘솔입니다. 다만 서버가 글자를 시리얼로 내보내도록 미리 설정해 두지 않으면 아무것도 보이지 않습니다.</div>
+</section>
+
+<!-- ============ PART 6 : 서브: 시리얼 콘솔 리다이렉션 ============ -->
+<div class="part" id="p6">
+  <div class="pk">PART 6</div>
+  <h2>서브: 시리얼 콘솔 리다이렉션 (Serial Console Redirection)</h2>
+  <p>여기까지가 필수 키워드였습니다. 서브 키워드인 시리얼 콘솔 리다이렉션은 한 줄로 짚고 넘어가겠습니다.</p>
+</div>
+
+<section class="ch" id="s6-1">
+  <div class="ch-head"><span class="ch-num">6.1</span><h2>한 줄 정리</h2></div>
+  <p class="lead"><button class="t" data-t="serialredirect">시리얼 콘솔 리다이렉션</button>은 BIOS와 운영체제가 화면에 내보내는 글자를 시리얼 포트로도 함께 내보내게 하는 설정입니다.</p>
+  <div class="prose">
+  <ul>
+    <li>SOL과의 차이는 위치입니다. 리다이렉션은 서버 안에서 글자를 시리얼로 내보내는 설정이고, SOL은 그 글자를 BMC가 받아 관리망으로 나르는 기능입니다.</li>
+    <li>BIOS 설정의 Console Redirection 항목, 부트로더의 시리얼 설정, 리눅스 커널의 <code>console=ttyS0</code> 설정이 모두 여기에 들어갑니다.</li>
+    <li>이 설정이 빠지면 SOL 창을 열어도 빈 화면만 보입니다. 그래서 SOL이 안 보일 때 가장 먼저 확인합니다.</li>
+  </ul>
+  </div>
+</section>
+
+<!-- ============ PART 7 : AstraBase에서는 ============ -->
+<div class="part" id="p7">
+  <div class="pk">PART 7</div>
+  <h2>AstraBase에서는</h2>
+</div>
+
+<section class="ch" id="s7-1">
+  <div class="ch-head"><span class="ch-num">7.1</span><h2>학습 포인트별 연결</h2></div>
+  <p class="lead">이 스터디의 관리 존은 정책 문서에서 <button class="t" data-t="mgmtzone">관리 영역</button>이라고 부릅니다. 아래 내용은 ASB-POL-0001 역할·권한 정책, ASB-POL-0003 용어 정책, ASB-POL-0004 관리 영역 정책을 기준으로 정리했습니다.</p>
+  <div class="prose">
+  <ol>
+    <li><b>네 가지 전원 동작이 각각 다른 일이다:</b> 정상 종료와 강제 끄기는 PART 1, 리셋과 전원 재투입은 PART 2입니다. 운영체제에 부탁하는 동작과 전원을 끊는 동작은 결과도 위험도 다릅니다.</li>
+    <li><b>명령을 보낸 것, 받아들여진 것, 실제로 꺼진 것:</b> PART 3입니다. BMC의 성공 응답은 접수까지만 뜻합니다. 실제 상태는 전원 상태를 다시 읽어 확인합니다.</li>
+    <li><b>여기서 KVM은 Keyboard, Video, Mouse다:</b> PART 4입니다. 가상화 KVM과 이름만 같습니다. 장비 상세의 원격 콘솔이 이 KVM over IP이고, 시리얼 콘솔은 PART 5의 SOL입니다.</li>
+  </ol>
+  <p>핵심 질문, 즉 OS가 멈춘 서버를 원격으로 되살리는 순서는 오늘 본 PART를 이어 붙이면 이렇게 됩니다.</p>
+  <ol>
+    <li><b>전원 상태 읽기:</b> 켜짐인데 응답이 없으면 운영체제 멈춤을 의심합니다. PART 3입니다.</li>
+    <li><b>화면 보기:</b> 원격 콘솔이나 시리얼 콘솔로 마지막 화면을 보고 원인을 기록합니다. PART 4와 PART 5입니다.</li>
+    <li><b>정상 재시작 또는 정상 종료 시도:</b> 운영체제가 아직 신호를 받을 수 있다면 정리할 기회를 줍니다. PART 1입니다.</li>
+    <li><b>리셋:</b> 시간 안에 반응이 없으면 리셋합니다. PART 2입니다.</li>
+    <li><b>강제 끄기 후 켜기, 또는 전원 재투입:</b> 리셋으로 안 풀리면 전기를 한 번 뺍니다. PART 1과 PART 2입니다.</li>
+    <li><b>되살아났는지 확인:</b> 전원 상태를 다시 읽고, 콘솔로 부팅이 끝나는 것을 봅니다. PART 3과 PART 5입니다.</li>
+  </ol>
+  </div>
+</section>
+
+<section class="ch" id="s7-2">
+  <div class="ch-head"><span class="ch-num">7.2</span><h2>정책에 나타난 개념</h2></div>
+  <div class="prose">
+  <ul>
+    <li><b>전원 동작마다 권한이 다릅니다:</b> ASB-POL-0001 SEC-005의 BMC 표에서 전원 켜기, 정상 종료, 재시작은 Operator부터 할 수 있습니다. 강제 끄기는 Admin부터입니다. PART 1에서 본 것처럼 강제 끄기는 데이터를 잃을 수 있는 동작이라 한 단계 높은 역할에 둡니다.</li>
+    <li><b>표에 없는 전원 동작은 Super Admin만 합니다:</b> ASB-POL-0001 개요와 SEC-005는 권한표에 행이 없는 액션을 Super Admin만 할 수 있다고 정합니다. 지금 표에는 전원 재투입이 따로 없습니다. 제품에 전원 재투입을 넣으면 표에 행을 더해 등급을 정해야 다른 역할이 쓸 수 있습니다.</li>
+    <li><b>콘솔은 전원보다 높은 권한입니다:</b> 같은 표에서 원격 콘솔, 시리얼 콘솔 사용, BMC 웹 열기는 Admin부터입니다. IPMI 켜기와 VNC 서버 켜기는 Super Admin만 합니다. PART 4에서 본 것처럼 콘솔을 잡는 것은 서버 앞에 앉는 것과 같고, PART 5에서 본 것처럼 SOL은 IPMI 위에서 동작합니다.</li>
+    <li><b>권한이 있어도 장비 상태에 따른 제한은 따로입니다:</b> ASB-POL-0001 SEC-004는 표의 권한과 별개로 상태별로 할 수 있는 액션을 각 기능 정책에서 정한다고 합니다. 권한이 없는 동작은 할 수 있는 것처럼 보이게 하지 않습니다.</li>
+    <li><b>전원과 콘솔은 관리 영역의 접속 경로로 갑니다:</b> ASB-POL-0004 개요는 전원 제어와 원격 콘솔처럼 BMC로 하는 조치가 그 서버가 속한 관리 영역의 접속 경로로 간다고 정합니다. 관리 영역별로 시리얼 콘솔을 허용할지는 이 정책의 범위 밖으로 두었습니다.</li>
+    <li><b>관리망은 바깥에 열지 않습니다:</b> ASB-POL-0006은 BMC 주소와 관리망 주소를 <button class="t" data-t="portfwd">포트 포워딩</button> 대상으로 받지 않습니다. 장비 전원과 콘솔을 다루는 관리망이 바깥에 열리지 않게 하려는 것입니다.</li>
+    <li><b>용어:</b> ASB-POL-0003 SEC-001은 SOL을 시리얼 콘솔로 부르고, SOL 콘솔이나 글자 콘솔로 쓰지 않는다고 정합니다.</li>
+    <li><b>정책에 아직 없는 것:</b> PART 3의 "받아들여짐과 실제로 바뀜을 나눠 보여 주는 규칙", 정상 종료를 기다리는 시간, 시간이 지나면 강제 끄기로 넘어가는 규칙은 현재 ASB-POL 문서에 없습니다.</li>
+  </ul>
+  </div>
+  <div class="callout"><span class="ck">꼭 알아 둘 것</span>AstraBase는 전원 동작을 위험도에 따라 나눕니다. 정상 종료와 재시작은 Operator부터, 강제 끄기와 콘솔은 Admin부터 열려 있습니다. 명령을 보낸 뒤 실제 상태를 확인하는 규칙은 아직 정책으로 정해지지 않았습니다.</div>
+</section>
+
+<section class="ch" id="refs">
+  <div class="ch-head"><span class="ch-num">+</span><h2>참고</h2></div>
+  <div class="prose"><ul>
+    <li>5회차 · 원격 관리 — BMC와 대역 외 관리 (개인 정리본)</li>
+    <li><a href="https://www.dmtf.org/standards/redfish" target="_blank" rel="noopener">DMTF Redfish 표준</a></li>
+    <li><a href="https://www.dmtf.org/sites/default/files/Redfish_Release_2025.3_Overview.pdf" target="_blank" rel="noopener">Redfish Release 2025.3 Overview (DMTF)</a></li>
+    <li><a href="https://redfish.dmtf.org/schemas/v1/DSP8010_2025.3.html" target="_blank" rel="noopener">Redfish Schema Bundle DSP8010 2025.3 변경 기록</a></li>
+    <li><a href="https://kubernetes.io/blog/2025/08/27/kubernetes-v1-34-release" target="_blank" rel="noopener">Kubernetes v1.34 릴리스 (2025-08-27)</a></li>
+    <li><a href="https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown" target="_blank" rel="noopener">Kubernetes · Node Shutdowns</a></li>
+    <li><a href="https://docs.openstack.org/ironic/latest/admin/power-sync.html" target="_blank" rel="noopener">OpenStack Ironic · Power Synchronization</a></li>
+    <li><a href="https://docs.openstack.org/releasenotes/ironic/2025.1.html" target="_blank" rel="noopener">OpenStack Ironic 2025.1 릴리스 노트 (그래픽 콘솔)</a></li>
+    <li><a href="https://manuals.plus/m/f48f8a525f81b7a6103a6d7edc258816d1e0370e06a4167169609f7dbd6a40d5" target="_blank" rel="noopener">iDRAC9 7.20.30.50 Release Notes</a></li>
+    <li><a href="https://www.tomshardware.com/tech-industry/cyber-security/researcher-finds-undocumented-microphone-and-major-security-flaws-in-sipeed-nanokvm" target="_blank" rel="noopener">Tom's Hardware · NanoKVM 마이크와 보안 문제 (2025-12)</a></li>
+    <li><a href="https://isc.sans.edu/diary.html?date=2026-01-05" target="_blank" rel="noopener">SANS ISC · Risks of OOB Access via IP KVM Devices (2026-01)</a></li>
+    <li><a href="https://www.hpe.com/us/en/collaterals/collateral.c04154343.html" target="_blank" rel="noopener">HPE iLO · IPMI는 호환용, Redfish 권장</a></li>
+    <li><a href="https://www.dell.com/support/kbdoc/en-us/000135423/how-to-check-if-ipmi-cipher-0-is-off" target="_blank" rel="noopener">Dell · How to check if IPMI cipher 0 is off</a></li>
+    <li><a href="https://gerrit.openbmc.org/plugins/gitiles/openbmc/obmc-console" target="_blank" rel="noopener">OpenBMC obmc-console</a></li>
+  </ul></div>
+</section>
+
+<nav class="pager" id="pager" data-no="N7" aria-label="회차 이동"></nav>
+</main>
+</div>
+
+<footer class="site"><div class="container">자료의 오류나 보충할 내용은 <a href="https://github.com/designerbohyun/domain-study/issues">GitHub 이슈</a>로 알려 주세요.</div></footer>
+<script src="../assets/terms.js"></script>
+<script src="../assets/sessions.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>
